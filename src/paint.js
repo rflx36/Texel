@@ -84,12 +84,20 @@ export class Stroke {
   }
   paint(x, y, amount = 1, t = 0) {
     const { map: m, cfg: s } = this
-    if (!inside(this.area, x, y) || x < 0 || y < 0 || x >= m.w || y >= m.h)
+    if (
+      !inside(this.area, x, y) ||
+      !inside(s.clip, x, y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= m.w ||
+      y >= m.h
+    )
       return
     const i = (m.w * y + x) * 4,
       d = m.data,
       b = this.before
     let k = (amount * s.opacity) / 100
+    if (s.selection?.mask) k *= s.selection.mask[i / 4] / 255
     if (!k) return
     if (s.tool === 'Eraser') {
       if (s.erase === 'Restore') {
@@ -199,7 +207,13 @@ export class Stroke {
       const i = queue[--n],
         x = i % w,
         y = Math.floor(i / w)
-      if (!inside(this.area, x, y) || !matches(i)) continue
+      if (
+        !inside(this.area, x, y) ||
+        !inside(this.cfg.clip, x, y) ||
+        (this.cfg.selection?.mask && !this.cfg.selection.mask[i]) ||
+        !matches(i)
+      )
+        continue
       this.paint(x, y)
       if (x > 0) push(i - 1)
       if (x < w - 1) push(i + 1)

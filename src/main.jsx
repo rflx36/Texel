@@ -27,9 +27,10 @@ import {
   TooltipProvider,
 } from './components/ui/dialog'
 import { names } from './paint'
-import { sample, openProject, classify } from './project'
+import { sample, openProject, classify, readProject } from './project'
 import { View3D } from './views'
 import Editor from './Editor'
+import { readSession, clearSession } from './session'
 
 function Brand() {
   return (
@@ -45,19 +46,23 @@ const shortcuts = [
   ['Brush', 'B'],
   ['Eraser', 'E'],
   ['Marquee', 'M'],
+  ['Magic wand', 'W'],
+  ['New layer', 'Ctrl Shift N'],
+  ['UV editor', 'U'],
   ['Fill', 'G'],
   ['Gradient', 'Shift G'],
   ['Eyedropper', 'I'],
   ['Hand', 'H'],
   ['Brush size', '[   ]'],
   ['Swap colors', 'X'],
-  ['Sample while painting', 'Alt click'],
+  ['Sample while painting', 'Alt + drag'],
   ['Maps', '1 – 4'],
   ['Deselect', 'Ctrl D'],
   ['Undo', 'Ctrl Z'],
   ['Redo', 'Ctrl Shift Z'],
   ['Select all', 'Ctrl A'],
-  ['Export all maps', 'Ctrl S'],
+  ['Save project', 'Ctrl S'],
+  ['Export all maps', 'Ctrl Shift S'],
 ]
 function Help({ open, setOpen }) {
   return (
@@ -113,11 +118,28 @@ function Start({ start }) {
     slot.current = i
     const input = picker.current
     input.accept =
-      i === -2 ? '.fbx' : (i === -1 ? '.fbx,' : '') + '.png,.jpg,.jpeg,.webp'
+      i === -2
+        ? '.fbx'
+        : (i === -1 ? '.fbx,.texel,' : '') + '.png,.jpg,.jpeg,.webp'
     input.multiple = i === -1
     input.click()
   }
   function receive(batch, target = -1) {
+    if (
+      target === -1 &&
+      batch.length === 1 &&
+      /\.texel$/i.test(batch[0].name)
+    ) {
+      wait(true)
+      error('')
+      readProject(batch[0])
+        .then(start)
+        .catch((e) => {
+          error(e.message)
+          wait(false)
+        })
+      return
+    }
     const next = { model: files.model, images: [...files.images] }
     let warning = ''
     const pics = []
@@ -189,7 +211,7 @@ function Start({ start }) {
             TEXTURE STUDIO
           </div>
           <h1>New project</h1>
-          <p className="intro">Import a UV-mapped FBX and its texture maps.</p>
+          <p className="intro">Import an FBX or reopen a .texel project.</p>
           <button
             className={'drop ' + (over ? 'over' : '')}
             onClick={() => choose()}
@@ -208,7 +230,9 @@ function Start({ start }) {
             </span>
           </button>
           <div className="flex justify-between items-center mb-3">
-            <h3>Texture maps</h3>
+            <h3>
+              Texture maps <span className="muted text-xs"> · Optional</span>
+            </h3>
             <span className="muted text-xs">PNG, JPG, WebP</span>
           </div>
           <div className="slots">
@@ -257,7 +281,11 @@ function Start({ start }) {
               {err}
             </p>
           ) : (
-            <p className="note">Missing maps will start with neutral values.</p>
+            <p className="note">
+              {files.images.some(Boolean)
+                ? 'Missing maps start with neutral values.'
+                : 'FBX alone starts a black 8 × 8 atlas. No UVs needed.'}
+            </p>
           )}
           <Button
             className="w-full font-semibold"
@@ -269,7 +297,11 @@ function Start({ start }) {
               <LoaderCircle className="animate-spin" />
             ) : files.model ? (
               <>
-                <span>Start painting</span>
+                <span>
+                  {files.images.some(Boolean)
+                    ? 'Start painting'
+                    : 'Create texture'}
+                </span>
                 <ArrowRight />
               </>
             ) : (
@@ -295,17 +327,36 @@ function Start({ start }) {
                 FBX <span>·</span> 256 × 256 <span>·</span> 4 maps
               </p>
             </div>
-            <Button
-              variant="outline"
-              disabled={!demo || busy}
-              onClick={() => {
-                passed.current = true
-                start(demo)
-              }}
-            >
-              Open sample
-              <ArrowRight />
-            </Button>
+            <div className="flex flex-wrap gap-1 justify-end">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy || !demo}
+                onClick={async () => {
+                  wait(true)
+                  try {
+                    start(
+                      await openProject({ ...sample, images: blank().images }),
+                    )
+                  } catch (e) {
+                    error(e.message)
+                    wait(false)
+                  }
+                }}
+              >
+                Try blank atlas
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!demo || busy}
+                onClick={() => {
+                  passed.current = true
+                  start(demo)
+                }}
+              >
+                Open sample <ArrowRight />
+              </Button>
+            </div>
           </div>
         </section>
       </div>
@@ -318,6 +369,15 @@ function Start({ start }) {
 function App() {
   const [project, start] = useState(null),
     [help, setHelp] = useState(false)
+  const [loading, loaded] = useState(true),
+    [recoveryError, warn] = useState(false)
+  useEffect(() => {
+    readSession(openProject)
+      .then(start)
+      .catch(() => warn(true))
+      .finally(() => loaded(false))
+  }, [])
+
   useEffect(() => {
     function key(e) {
       if (e.key === '?' && e.target.tagName !== 'INPUT') setHelp((v) => !v)
@@ -339,13 +399,18 @@ function App() {
   return (
     <TooltipProvider delayDuration={280}>
       <Help open={help} setOpen={setHelp} />
-      {project ? (
+      {loading ? (
+        <div className="grid h-screen place-items-center">
+          <LoaderCircle className="animate-spin" />
+        </div>
+      ) : project ? (
         <Editor
           project={project}
           logo={logo}
           keys={keys}
           help={help}
           close={() => {
+            clearSession()
             project.dispose()
             start(null)
           }}
@@ -357,6 +422,12 @@ function App() {
             <div className="grow" />
             {keys}
           </header>
+          {recoveryError && (
+            <p className="warn" role="alert">
+              Local recovery unavailable. Open a project and save a copy with
+              Ctrl S.
+            </p>
+          )}
           <Start start={start} />
         </>
       )}

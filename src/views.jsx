@@ -34,13 +34,22 @@ export function Icon({ label, icon: Icon, active, children, ...props }) {
     </Tip>
   )
 }
+const pickerCursor = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><path d="M2 26l1-6L14 9l-2-2 2-2 2 2 4-4q4-3 6 1 1 2-1 4l-4 4 2 2-2 2-2-2L8 25z" fill="#16171a" stroke="white" stroke-width="1.6"/><path d="M5 22l10-10" stroke="white" stroke-width="2"/></svg>')}") 2 26, crosshair`
+function pointer(tool) {
+  return tool === 'Hand'
+    ? 'grab'
+    : tool === 'Eyedropper'
+      ? pickerCursor
+      : 'crosshair'
+}
 export function View3D({ project, preview = false, paint, tool, change }) {
   const el = useRef(),
     api = useRef(),
     latest = useRef()
   latest.current = { paint, tool }
-  const [grid, setGrid] = useState(true),
-    [flat, setFlat] = useState(false),
+  const nav = (project.nav ??= {})
+  const [grid, setGrid] = useState(nav.grid ?? true),
+    [flat, setFlat] = useState(nav.flat ?? false),
     [failed, setFailed] = useState(false)
   useLayoutEffect(() => {
     const node = el.current
@@ -137,6 +146,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     }
     function reset() {
       manual = false
+      if (!preview) delete nav.camera
       const dir = new T.Vector3(0.84, 0.28, 0.57).normalize()
       camera.position.copy(dir).multiplyScalar(12)
       controls.target.set(0, 0, 0)
@@ -179,7 +189,13 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       renderer.setSize(w, h, false)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
-      if (first || !manual) {
+      if (first && !preview && nav.camera) {
+        camera.position.fromArray(nav.camera.position)
+        controls.target.fromArray(nav.camera.target)
+        controls.update()
+        manual = true
+        first = false
+      } else if (first || !manual) {
         reset()
         first = false
       }
@@ -203,6 +219,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         x: Math.min(m.w - 1, Math.floor(f(hit.uv.x) * m.w)),
         y: Math.min(m.h - 1, Math.floor((1 - f(hit.uv.y)) * m.h)),
         id: hit.object.id,
+        face: hit.object.faceLookup[hit.faceIndex],
       }
     }
     api.current = { render, reset, pick, controls, gridObj, plain, raw }
@@ -211,13 +228,22 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     })
     const observer = new ResizeObserver(resize)
     observer.observe(node)
-    controls.addEventListener('change', render)
+    controls.addEventListener('change', () => {
+      if (manual && !preview)
+        nav.camera = {
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+        }
+      render()
+    })
     resize()
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
       controls.dispose()
-      project.meshes.forEach((m) => (m.material = project.material))
+      project.meshes.forEach(
+        (m) => (m.material = [project.material, project.clay]),
+      )
       raw.forEach((t) => t.dispose())
       plain.dispose()
       ground.geometry.dispose()
@@ -236,22 +262,81 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     v.controls.mouseButtons.LEFT =
       preview || tool === 'Hand' ? T.MOUSE.ROTATE : null
     v.controls.touches.ONE = preview || tool === 'Hand' ? T.TOUCH.ROTATE : null
+    if (!preview) Object.assign(nav, { grid, flat })
     v.gridObj.visible = grid
     v.plain.map = v.raw[paint?.map.index || 0]
-    if (flat) v.plain.map.needsUpdate = true
+    if (flat) {
+      const t = v.plain.map,
+        dim = t.image.width + 'x' + t.image.height
+      if (t.userData.dim !== dim) {
+        t.dispose()
+        t.userData.dim = dim
+      }
+      t.needsUpdate = true
+    }
     project.meshes.forEach((o) => {
-      o.material = flat ? v.plain : project.material
+      o.material = [flat ? v.plain : project.material, project.clay]
       o.castShadow = !flat
       o.receiveShadow = !flat
     })
     v.render()
   }, [project, preview, tool, grid, flat, paint?.map, change])
+  useLayoutEffect(() => {
+    const f = paint?.face
+    if (!f || !api.current) return
+    const outline = new T.LineLoop(
+      new T.BufferGeometry().setFromPoints(
+        f.vertices.map((i) =>
+          f.mesh
+            .getVertexPosition(i, new T.Vector3())
+            .applyMatrix4(f.mesh.matrixWorld),
+        ),
+      ),
+      new T.LineBasicMaterial({
+        color: 0xff832e,
+        transparent: true,
+        depthTest: false,
+      }),
+    )
+    const tint = new T.Mesh(
+      new T.BufferGeometry().setFromPoints(
+        f.corners.map((i) =>
+          f.mesh
+            .getVertexPosition(f.vertices[i], new T.Vector3())
+            .applyMatrix4(f.mesh.matrixWorld),
+        ),
+      ),
+      new T.MeshBasicMaterial({
+        color: 0xff8b37,
+        opacity: 0.28,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
+    )
+    tint.renderOrder = 99
+    project.model.parent.add(tint)
+    outline.renderOrder = 100
+    outline.name = 'TexelFocus'
+    project.model.parent.add(outline)
+    api.current.render()
+    return () => {
+      tint.removeFromParent()
+      tint.geometry.dispose()
+      tint.material.dispose()
+      outline.removeFromParent()
+      outline.geometry.dispose()
+      outline.material.dispose()
+      api.current?.render()
+    }
+  }, [paint?.face])
   const events = paint?.events((x, y) => api.current?.pick(x, y), true)
   return (
     <div className={'scene view ' + (preview ? 'demo' : '')}>
       <div
         className="surface absolute inset-0"
-        style={{ cursor: preview || tool === 'Hand' ? 'grab' : 'crosshair' }}
+        style={{ cursor: preview ? 'grab' : pointer(tool) }}
         ref={el}
         {...events}
         onContextMenu={(e) => e.preventDefault()}
@@ -296,7 +381,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
           </>
         ) : (
           <>
-            <Orbit /> Right drag to orbit <span>·</span> Scroll to zoom
+            <Orbit /> {paint?.hint || 'Right drag to orbit · Scroll to zoom'}
           </>
         )}
       </div>
@@ -304,37 +389,87 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   )
 }
 
-function drawUV(project, ctx, w, h) {
-  ctx.beginPath()
-  for (const m of project.meshes) {
-    const g = m.geometry,
-      uv = g.attributes.uv,
-      idx = g.index
-    for (let i = 0; i < (idx?.count || uv.count); i += 3) {
-      for (let j = 0; j < 3; j++) {
-        const k = idx ? idx.getX(i + j) : i + j,
-          x = uv.getX(k) * w,
-          y = (1 - uv.getY(k)) * h
-        if (j) ctx.lineTo(x, y)
-        else ctx.moveTo(x, y)
-      }
-      ctx.closePath()
+function Wire({ project, width, height, change }) {
+  const { w, h } = project.maps[0]
+  const d = React.useMemo(
+    () =>
+      project.faces
+        .map((f) =>
+          f.points
+            ? 'M' + f.points.map((p) => p.join(',')).join('L') + 'Z'
+            : '',
+        )
+        .join(''),
+    [project, change],
+  )
+  return (
+    <svg
+      className="absolute inset-0 overflow-visible"
+      width={width}
+      height={height}
+      viewBox={'0 0 ' + w + ' ' + h}
+      fill="none"
+      strokeLinejoin="round"
+    >
+      <path
+        d={d}
+        stroke="#060d1bcc"
+        strokeWidth={2.25}
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d={d}
+        stroke="#99c5e3"
+        strokeWidth={1}
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  )
+}
+function Mask({ selection, map }) {
+  const ref = useRef()
+  useLayoutEffect(() => {
+    const ctx = ref.current.getContext('2d')
+    const img = ctx.createImageData(map.w, map.h),
+      mask = selection.mask
+    for (let i = 0; i < mask.length; i++) {
+      if (!mask[i]) continue
+      const edge =
+        !mask[i - 1] ||
+        !mask[i + 1] ||
+        !mask[i - map.w] ||
+        !mask[i + map.w] ||
+        i % map.w === 0 ||
+        (i + 1) % map.w === 0
+      const j = i * 4
+      img.data[j] = 182
+      img.data[j + 1] = 247
+      img.data[j + 2] = 103
+      img.data[j + 3] = mask[i] * (edge ? 0.5 : 0.22)
     }
-  }
-  ctx.strokeStyle = '#b4fd65aa'
-  ctx.lineWidth = 1
-  ctx.stroke()
+    ctx.putImageData(img, 0, 0)
+  }, [selection, map])
+  return (
+    <canvas
+      ref={ref}
+      className="absolute inset-0"
+      style={{ imageRendering: 'pixelated' }}
+      width={map.w}
+      height={map.h}
+    />
+  )
 }
 export function TextureView({ project, paint, change, tool }) {
   const { map, selection, cfg } = paint
+  const nav = (project.nav ??= {})
   const ref = useRef(),
     canvas = useRef(),
-    uv = useRef(),
     drag = useRef(),
     cursor = useRef()
   const [area, setArea] = useState([1, 1]),
-    [view, set] = useState({ x: 0, y: 0, z: 1 }),
-    [lines, show] = useState(false)
+    [view, set] = useState(nav.texture ?? { x: 0, y: 0, z: 1 }),
+    [wire, show] = useState(nav.wire ?? false)
+  const lines = wire || paint.uv
   const fit = Math.max(
       0.001,
       Math.min((area[0] - 56) / map.w, (area[1] - 112) / map.h),
@@ -356,12 +491,10 @@ export function TextureView({ project, paint, change, tool }) {
     ctx.clearRect(0, 0, map.w, map.h)
     ctx.drawImage(map.canvas, 0, 0)
   }, [map, change])
-  useEffect(() => {
-    if (!lines) return
-    const ctx = uv.current.getContext('2d')
-    ctx.clearRect(0, 0, 2048, 2048)
-    drawUV(project, ctx, 2048, 2048)
-  }, [project, lines])
+  useLayoutEffect(() => {
+    nav.texture = view
+    nav.wire = wire
+  }, [view, wire, nav])
   function zoom(f, x = 0, y = 0) {
     set((v) => {
       let z = clamp(v.z * f, 0.25, 80)
@@ -370,9 +503,33 @@ export function TextureView({ project, paint, change, tool }) {
   }
   function pick(x, y) {
     const b = canvas.current.getBoundingClientRect()
+    if (
+      paint.uv &&
+      x >= b.left - 8 &&
+      x <= b.right + 8 &&
+      y >= b.top - 8 &&
+      y <= b.bottom + 8
+    ) {
+      const fx = clamp(((x - b.left) * map.w) / b.width, 0, map.w),
+        fy = clamp(((y - b.top) * map.h) / b.height, 0, map.h)
+      return {
+        x: Math.min(map.w - 1, Math.floor(fx)),
+        y: Math.min(map.h - 1, Math.floor(fy)),
+        fx,
+        fy,
+        scale,
+      }
+    }
     let px = Math.floor(((x - b.left) * map.w) / b.width),
       py = Math.floor(((y - b.top) * map.h) / b.height)
-    if (px >= 0 && py >= 0 && px < map.w && py < map.h) return { x: px, y: py }
+    if (px >= 0 && py >= 0 && px < map.w && py < map.h)
+      return {
+        x: px,
+        y: py,
+        fx: ((x - b.left) * map.w) / b.width,
+        fy: ((y - b.top) * map.h) / b.height,
+        scale,
+      }
   }
   const events = paint.events(pick, false)
   return (
@@ -391,7 +548,7 @@ export function TextureView({ project, paint, change, tool }) {
     >
       <div
         className="surface absolute inset-0"
-        style={{ cursor: tool === 'Hand' ? 'grab' : 'crosshair' }}
+        style={{ cursor: pointer(tool) }}
         onPointerDown={(e) => {
           if (e.button !== 0 || tool === 'Hand') {
             drag.current = { x: e.clientX - view.x, y: e.clientY - view.y }
@@ -435,11 +592,11 @@ export function TextureView({ project, paint, change, tool }) {
         <div className="sheet" style={{ width, height, left, top }}>
           <canvas ref={canvas} width={map.w} height={map.h} />
           {lines && (
-            <canvas
-              ref={uv}
-              className="absolute inset-0"
-              width={2048}
-              height={2048}
+            <Wire
+              project={project}
+              width={width}
+              height={height}
+              change={change}
             />
           )}
           {scale >= 11 && (
@@ -448,16 +605,54 @@ export function TextureView({ project, paint, change, tool }) {
               style={{ backgroundSize: scale + 'px ' + scale + 'px' }}
             />
           )}
-          {selection && (
-            <div
-              className="marquee"
-              style={{
-                left: selection.x * scale,
-                top: selection.y * scale,
-                width: selection.w * scale,
-                height: selection.h * scale,
-              }}
-            />
+          {paint.uv && paint.face?.points && (
+            <svg
+              className="absolute inset-0 overflow-visible"
+              width={width}
+              height={height}
+            >
+              <polygon
+                points={paint.face.points
+                  .map(([x, y]) => x * scale + ',' + y * scale)
+                  .join(' ')}
+                stroke="#18110c"
+                strokeWidth={4}
+                fill="none"
+              />
+              <polygon
+                points={paint.face.points
+                  .map(([x, y]) => x * scale + ',' + y * scale)
+                  .join(' ')}
+                fill="#ff8a393d"
+                stroke="#ff882f"
+                strokeWidth={2}
+              />
+              {paint.face.points.map(([x, y], i) => (
+                <circle
+                  key={i}
+                  cx={x * scale}
+                  cy={y * scale}
+                  r={4}
+                  fill="white"
+                  stroke="#17181a"
+                />
+              ))}
+            </svg>
+          )}
+          {selection?.mask ? (
+            <Mask map={map} selection={selection} />
+          ) : (
+            selection && (
+              <div
+                className="marquee"
+                style={{
+                  left: selection.x * scale,
+                  top: selection.y * scale,
+                  width: selection.w * scale,
+                  height: selection.h * scale,
+                }}
+              />
+            )
           )}
           <div ref={paint.linked} className="linked" />
         </div>
@@ -476,12 +671,13 @@ export function TextureView({ project, paint, change, tool }) {
       <div className="viewhead">
         <div className="viewtag">
           <ImageIcon />
-          2D texture
+          {paint.uv ? 'UV editor' : '2D texture'}
         </div>
         <div className="floatbar">
           <Icon
             label="UV wireframe"
             active={lines}
+            disabled={paint.uv}
             icon={Boxes}
             onClick={() => show(!lines)}
           />

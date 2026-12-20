@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react'
 import {
   Brush,
+  WandSparkles,
+  Grid2X2,
+  Save,
   Eraser,
   SquareDashed,
   PaintBucket,
@@ -13,15 +16,11 @@ import {
   Box,
   Image,
   Columns2,
-  ArrowLeft,
   FilePlus2,
   Layers,
   ChevronRight,
-  MousePointer2,
   FolderOpen,
-  Check,
   LoaderCircle,
-  ChevronDown,
 } from 'lucide-react'
 import { View3D, TextureView, Icon } from './views'
 import { Button } from './components/ui/button'
@@ -32,13 +31,30 @@ import {
   DialogDescription,
   Tip,
 } from './components/ui/dialog'
+import { capture, swapSnapshot } from './session'
+import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
-import { Stroke, swap, stats, names, rectangle, hex, gray, rgb } from './paint'
-import { exportMaps } from './project'
+import { Stroke, swap, names, rectangle, hex, gray } from './paint'
+import { editLayer } from './layers'
+import { LayersPanel, UVPanel, PatchSize } from './Panels'
+import {
+  allocate,
+  faceSize,
+  syncUV,
+  assign,
+  contains,
+  box,
+  bounds,
+  optimize,
+} from './atlas'
+import { wand, soften } from './selection'
+import { clamp } from './paint'
+import { exportMaps, exportMesh, saveProject } from './project'
 const tools = [
   ['Brush', Brush, 'B'],
   ['Eraser', Eraser, 'E'],
   ['Marquee', SquareDashed, 'M'],
+  ['Magic wand', WandSparkles, 'W'],
   ['Fill', PaintBucket, 'G'],
   ['Gradient', Blend, 'Shift G'],
   ['Eyedropper', Pipette, 'I'],
@@ -61,25 +77,37 @@ const preset = {
   tolerance: 0,
 }
 export default function Editor({ logo, keys, project, close, help }) {
-  const [index, setIndex] = useState(0),
-    [tool, pickTool] = useState('Brush'),
-    [view, setView] = useState('Split')
-  const [configs, configure] = useState({ Eraser: { size: 8 } }),
-    [colors, choose] = useState(initial),
-    [recent, remember] = useState([[], [], [], []])
-  const [selection, select] = useState(null),
+  const ui = project.restored?.ui ?? {}
+  const [index, setIndex] = useState(ui.index ?? 0),
+    [tool, pickTool] = useState(ui.tool ?? 'Brush'),
+    [view, setView] = useState(ui.view ?? 'Split')
+  const [configs, configure] = useState(
+      ui.configs ?? {
+        'Magic wand': { tolerance: 20, feather: 0 },
+        Brush: { size: project.creator ? 1 : 4 },
+        Eraser: { size: project.creator ? 1 : 8 },
+      },
+    ),
+    [colors, choose] = useState(
+      ui.colors ??
+        (project.creator
+          ? [['#ffffff', '#000000'], ...initial.slice(1)]
+          : initial),
+    ),
+    [recent, remember] = useState(ui.recent ?? [[], [], [], []])
+  const [selection, select] = useState(ui.selection ?? null),
     [endpoints, showLine] = useState(null),
     [version, redraw] = useState(0)
   const [dialog, show] = useState(''),
     [space, hold] = useState(false),
     [message, notify] = useState(''),
     [busy, wait] = useState(false)
-  const hist = useRef({ undo: [], redo: [] }),
+  const hist = useRef(project.restored?.history ?? { undo: [], redo: [] }),
     gesture = useRef(null),
     pos = useRef(),
-    dirty = useRef(false),
+    dirty = useRef(ui.dirty ?? false),
     timer = useRef(),
-    previous = useRef('Brush')
+    previous = useRef(ui.previous ?? 'Brush')
   const linked = useRef(),
     marker = useRef()
   const map = project.maps[index],
@@ -92,8 +120,31 @@ export default function Editor({ logo, keys, project, close, help }) {
       tool,
       selection,
     }
-  const active = space ? 'Hand' : tool
+  const [alt, setAlt] = useState(false),
+    [sample, setSample] = useState(null)
+  const temporary = alt && tool !== 'Magic wand' && tool !== 'Hand'
+  const active = space
+    ? 'Hand'
+    : view === 'UV'
+      ? 'UV'
+      : temporary
+        ? 'Eyedropper'
+        : tool
+  const sidebar = useRef()
+  function scrollLayers() {
+    requestAnimationFrame(() =>
+      sidebar.current
+        ?.querySelector('.layers')
+        ?.scrollIntoView({ block: 'start' }),
+    )
+  }
+  function scrollTools() {
+    if (sidebar.current) sidebar.current.scrollTop = 0
+  }
+
   function update(data) {
+    if (data.feather != null && selection?.hard)
+      select(soften(selection.hard, map.w, map.h, data.feather))
     if ('gradientBrush' in data)
       configure((s) => ({
         ...s,
@@ -119,6 +170,8 @@ export default function Editor({ logo, keys, project, close, help }) {
   function changeTool(t) {
     if (gesture.current) return
     if (t === 'Eyedropper' && tool !== 'Eyedropper') previous.current = tool
+    if (uv) switchView('Split')
+    scrollTools()
     pickTool(t)
   }
   function channel(i) {
@@ -135,39 +188,265 @@ export default function Editor({ logo, keys, project, close, help }) {
     m.update(part)
     redraw((n) => n + 1)
   }
-  function commit(action) {
-    const p = action.patch()
-    if (!p) return
+  const [face, focus] = useState(project.faces[ui.face] ?? null),
+    [setting, setSetting] = useState(ui.setting ?? false),
+    [auto, autoSet] = useState(ui.auto ?? false),
+    [fold, setFold] = useState(
+      ui.fold ?? { tools: true, palette: false, triangle: true },
+    ),
+    [patch, setPatch] = useState(
+      ui.patch ?? {
+        mode: 'Auto',
+        density: 10,
+        studs: 4,
+        units: 'studs',
+        w: 4,
+        h: 4,
+      },
+    )
+  const uv = view === 'UV'
+  const patchProps = { patch, setPatch, face, project }
+  const status = useAutosave(
+    project,
+    hist,
+    gesture,
+    {
+      index,
+      tool,
+      view,
+      configs,
+      colors,
+      recent,
+      selection,
+      auto,
+      patch,
+      fold,
+      setting,
+      face: face?.id,
+      previous: previous.current,
+      dirty: dirty.current,
+    },
+    version,
+    finish,
+  )
+  useEffect(() => {
+    project.restored = null
+    return () => clearTimeout(timer.current)
+  }, [project])
+  function chooseFace(f) {
+    focus(f)
+    setSetting(false)
+    select(null)
+  }
+  function switchView(t) {
+    if (gesture.current) return
+    if (linked.current) linked.current.style.display = 'none'
+    if (marker.current) marker.current.style.display = 'none'
+    if (setting) select(null)
+    setSetting(false)
+    setView(t)
+    if (t === 'UV') {
+      channel(0)
+      if (tool === 'Hand') pickTool('Brush')
+    }
+  }
+  function push(p) {
     const { undo, redo } = hist.current
     redo.length = 0
     undo.push(p)
-    let bytes = undo.reduce((n, item) => n + item.data.byteLength, 0)
+    const weight = (i) => i.bytes ?? i.data.byteLength
+    let bytes = undo.reduce((n, i) => n + weight(i), 0)
     while (undo.length > 1 && (undo.length > 60 || bytes > 100663296))
-      bytes -= undo.shift().data.byteLength
+      bytes -= weight(undo.shift())
     dirty.current = true
-    map.stats = stats(map.data)
-    repaint(map, action)
+  }
+  // Layout and layer commands replace immutable stack entries. Paint commands
+  // store pixel deltas against a layer id and replay in the same history.
+  function edit(fn, type = 'layer') {
+    if (gesture.current) return
+    const maps = type === 'atlas' ? project.maps : type === 'layer' ? [map] : []
+    const before = capture(project, map, type)
+    function apply() {
+      if (before.points) {
+        syncUV(project)
+        select(null)
+        setSetting(false)
+      }
+      for (const m of maps) m.update()
+      redraw((n) => n + 1)
+    }
+    try {
+      if (fn() === false) return false
+      const bytes =
+        before.stacks.reduce(
+          (n, s, i) =>
+            n +
+            s.layers.reduce(
+              (a, l) =>
+                a +
+                (maps[i].layers.some((x) => x.data === l.data)
+                  ? 0
+                  : l.data.byteLength * 2),
+              0,
+            ),
+          0,
+        ) +
+        (before.points?.length || 0) * 8
+      push({ map, bytes, type, before })
+      apply()
+      return true
+    } catch (e) {
+      flash(e.message)
+      return undefined
+    }
+  }
+  function layerAction(action, id, changes) {
+    edit(() => editLayer(map, action, id, changes))
+  }
+  function newFace(f) {
+    show('')
+    if (project.maps[0].layers[0].locked) {
+      flash('Unlock the bottom color layer to initialize a new face')
+      return
+    }
+    const { w: old, h: oldHeight } = project.maps[0]
+    const size = faceSize(project, f, patch)
+    if (
+      edit(() => allocate(project, f, size.w, size.h, size.projection), 'atlas')
+    ) {
+      focus(f)
+      if (old !== project.maps[0].w || oldHeight !== project.maps[0].h)
+        flash(
+          'Atlas expanded to ' + project.maps[0].w + ' × ' + project.maps[0].h,
+        )
+    }
+  }
+  function modify(points) {
+    if (face)
+      edit(() => {
+        face.points = points
+      }, 'uv')
+  }
+  function reference() {
+    show('')
+    if (!uv) switchView('UV')
+    setSetting(!setting)
+    select(null)
+  }
+  function commit(action) {
+    const p = action.patch()
+    if (!p) return
+    push({ ...p, layer: map.active })
+    repaint(map)
     if (action.cfg.tool !== 'Eraser') {
       record(cfg.color)
       if (action.cfg.tool === 'Gradient' || cfg.gradientBrush) record(cfg.end)
     }
   }
+  function uvDown(p, e, is3D) {
+    if (is3D) {
+      chooseFace(p.face)
+      return
+    }
+    let f = face,
+      corner = -1
+    if (!setting) {
+      if (f?.points)
+        corner = f.points.findIndex(
+          ([x, y]) => Math.hypot(x - p.fx, y - p.fy) * p.scale <= 8,
+        )
+      if (corner < 0 && !(f?.points && contains(f.points, p.fx, p.fy)))
+        f = project.faces.find(
+          (a) => a.points && contains(a.points, p.fx, p.fy),
+        )
+      chooseFace(f || null)
+      if (!f) return
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    gesture.current = {
+      tool: 'UV',
+      start: p,
+      last: p,
+      id: e.pointerId,
+      face: f,
+      corner,
+      setting,
+      original: f.points,
+    }
+    if (setting) select(rectangle(p, p))
+  }
+  function uvMove(g, p) {
+    if (!p) return
+    g.last = p
+    if (g.setting) {
+      select(rectangle(g.start, p))
+      return
+    }
+    const b = bounds(g.original),
+      dx = clamp(p.x - g.start.x, -b.x, map.w - b.x - b.w),
+      dy = clamp(p.y - g.start.y, -b.y, map.h - b.y - b.h)
+    if (!dx && !dy && g.corner === -1) g.face.points = g.original
+    else if (g.corner === -1)
+      g.face.points = g.original.map(([x, y]) => [x + dx, y + dy])
+    else if (Math.hypot(p.fx - g.start.fx, p.fy - g.start.fy) * p.scale > 2) {
+      const pts = g.original.map((a, i) =>
+        i === g.corner ? [Math.round(p.fx), Math.round(p.fy)] : a,
+      )
+      const { w, h } = bounds(pts)
+      if (w && h) g.face.points = pts
+    }
+    syncUV(project)
+    redraw((n) => n + 1)
+  }
   function history(redo = false) {
     if (gesture.current) return
     const p = hist.current[redo ? 'redo' : 'undo'].pop()
     if (!p) return
-    swap(p)
+    if (p.before) {
+      swapSnapshot(project, p)
+      if (p.before.points) {
+        select(null)
+        setSetting(false)
+      }
+    } else {
+      p.map.active = p.layer
+      swap(p)
+      repaint(p.map)
+    }
     hist.current[redo ? 'undo' : 'redo'].push(p)
     if (index !== p.map.index) channel(p.map.index)
-    p.map.stats = stats(p.map.data)
+    if (uv && p.map.index !== 0) setView('Split')
     dirty.current = true
-    repaint(p.map)
+    redraw((n) => n + 1)
   }
   function finish(abort = false) {
     const g = gesture.current
     if (!g) return
     gesture.current = null
     showLine(null)
+    if (g.tool === 'Eyedropper') {
+      setSample(null)
+      if (abort) setColor(g.before)
+      else if (g.color) record(g.color)
+      if (g.explicit) pickTool(previous.current)
+      return
+    }
+    if (g.tool === 'UV') {
+      const points = g.face.points
+      g.face.points = g.original
+      if (abort) {
+        syncUV(project)
+        redraw((n) => n + 1)
+        select(null)
+      } else if (g.setting) {
+        edit(() => assign(g.face, rectangle(g.start, g.last)), 'uv')
+        flash('UV linked to existing pixels')
+      } else if (points !== g.original)
+        edit(() => {
+          g.face.points = points
+        }, 'uv')
+      return
+    }
     if (abort) {
       if (g.stroke) {
         map.data.set(g.stroke.before)
@@ -184,23 +463,68 @@ export default function Editor({ logo, keys, project, close, help }) {
       if (linked.current) linked.current.style.display = 'none'
       if (marker.current) marker.current.style.display = 'none'
     }
+    function sampleAt(g, p, e) {
+      if (!p || (is3D && !p.face?.points)) {
+        setSample(null)
+        return
+      }
+      const offset = (p.x + p.y * map.w) * 4
+      const c =
+        index > 1
+          ? gray(map.merged[offset])
+          : hex(map.merged.subarray(offset, offset + 3))
+      if (g.color !== c) {
+        setColor(c)
+        g.color = c
+      }
+      setSample({ x: e.clientX, y: e.clientY, now: c, before: g.before })
+    }
     function down(e) {
       if (e.button !== 0 || active === 'Hand' || gesture.current) return
       const p = pick(e.clientX, e.clientY)
       if (!p) return
       e.preventDefault()
-      if (e.altKey || tool === 'Eyedropper') {
-        const offset = (p.x + p.y * map.w) * 4,
-          c =
-            index > 1
-              ? gray(map.data[offset])
-              : hex(map.data.subarray(offset, offset + 3))
-        setColor(c)
-        record(c)
-        if (tool === 'Eyedropper') changeTool(previous.current)
+      if (uv) return uvDown(p, e, is3D)
+      if (active === 'Eyedropper' || (e.altKey && tool !== 'Magic wand')) {
+        hide()
+        e.target.setPointerCapture(e.pointerId)
+        const g = (gesture.current = {
+          tool: 'Eyedropper',
+          id: e.pointerId,
+          before: cfg.color,
+          explicit: tool === 'Eyedropper',
+        })
+        sampleAt(g, p, e)
+        return
+      }
+      if (is3D && !p.face?.points) {
+        hide()
+        focus(p.face)
+        if (auto && tool === 'Brush' && !e.altKey) newFace(p.face)
+        else show('face')
+        return
+      }
+      if (tool === 'Magic wand') {
+        select(
+          wand(
+            map.merged,
+            map.w,
+            map.h,
+            p,
+            cfg,
+            selection,
+            e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'replace',
+          ),
+        )
+        return
+      }
+      if (tool !== 'Marquee' && (!map.current.visible || map.current.locked)) {
+        flash('Show and unlock the active layer to paint')
+        scrollLayers()
         return
       }
       e.target.setPointerCapture(e.pointerId)
+      if (is3D && project.creator) cfg.clip = box(p.face.points)
       const stroke = tool === 'Marquee' ? null : new Stroke(map, cfg)
       gesture.current = {
         tool,
@@ -225,9 +549,18 @@ export default function Editor({ logo, keys, project, close, help }) {
     function move(e) {
       let p = pick(e.clientX, e.clientY),
         g = gesture.current
+      if (g?.tool === 'Eyedropper' && g.id === e.pointerId) {
+        sampleAt(g, p, e)
+        return
+      }
+      if (active === 'Eyedropper' && !g) {
+        hide()
+        return
+      }
       if (pos.current)
         pos.current.textContent = p ? 'X ' + p.x + '   Y ' + p.y : ''
-      if (is3D && p && active !== 'Hand') {
+      if (is3D && !p?.face?.points) p = null
+      if (is3D && p && active !== 'Hand' && !uv) {
         if (linked.current) {
           const size = ['Brush', 'Eraser'].includes(active) ? cfg.size : 1
           Object.assign(linked.current.style, {
@@ -247,6 +580,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           })
       } else if (is3D) hide()
       if (!g || g.id !== e.pointerId) return
+      if (g.tool === 'UV') return uvMove(g, p)
       if (g.tool === 'Marquee') {
         if (p) select(rectangle(g.start, p))
         return
@@ -273,11 +607,14 @@ export default function Editor({ logo, keys, project, close, help }) {
                 g.py + ((e.clientY - g.py) * i) / n,
               )
         const last = g.last
-        if (q) {
+        if (q && (!is3D || q.face?.points)) {
+          if (project.creator && is3D) g.stroke.cfg.clip = box(q.face.points)
           if (
             last &&
             (!is3D ||
               (q.id === last.id &&
+                last.face?.points &&
+                (!project.creator || q.face === last.face) &&
                 Math.hypot(q.x - last.x, q.y - last.y) <
                   Math.max(4, map.w / 160)))
           )
@@ -306,10 +643,20 @@ export default function Editor({ logo, keys, project, close, help }) {
   async function save(which) {
     wait(true)
     try {
-      await exportMaps(project, which)
-      if (which === -1) dirty.current = false
+      if (which === 'project') saveProject(project)
+      else if (which === 'mesh') exportMesh(project)
+      else await exportMaps(project, which)
+      if (which === 'project') dirty.current = false
       show('')
-      flash(which === -1 ? 'All four maps exported' : 'PNG exported')
+      flash(
+        which === 'project'
+          ? 'Editable project saved'
+          : which === 'mesh'
+            ? 'UV mesh exported'
+            : which === -1
+              ? 'All four maps exported'
+              : 'PNG exported',
+      )
     } catch {
       flash('Export failed. Check download permissions.')
     } finally {
@@ -317,33 +664,38 @@ export default function Editor({ logo, keys, project, close, help }) {
     }
   }
   useEffect(() => {
-    function leave(e) {
-      if (dirty.current) {
-        e.preventDefault()
-        e.returnValue = true
-      }
-    }
-    addEventListener('beforeunload', leave)
-    return () => {
-      removeEventListener('beforeunload', leave)
-      clearTimeout(timer.current)
-    }
-  }, [])
-  useEffect(() => {
     function press(e) {
       if (
         dialog ||
         help ||
-        e.target.matches(
-          'input:not([type]),input[type="text"],textarea,[contenteditable]',
+        e.target.matches?.(
+          'input:not([type]),input[type="text"],input[type="number"],select,textarea,[contenteditable]',
         )
       )
         return
       const key = e.key.toLowerCase(),
         ctrl = e.metaKey || e.ctrlKey
+      if (
+        key === 'alt' &&
+        !ctrl &&
+        !uv &&
+        tool !== 'Magic wand' &&
+        tool !== 'Hand'
+      ) {
+        e.preventDefault()
+        if (!gesture.current) {
+          setAlt(true)
+          if (marker.current) marker.current.style.display = 'none'
+          if (linked.current) linked.current.style.display = 'none'
+        }
+        return
+      }
       if (key === 'escape') {
         if (gesture.current) finish(true)
-        else select(null)
+        else {
+          select(null)
+          setSetting(false)
+        }
         return
       }
       if (gesture.current || busy) return
@@ -351,12 +703,18 @@ export default function Editor({ logo, keys, project, close, help }) {
         if (key === 'z' || key === 'y') history(e.shiftKey || key === 'y')
         else if (key === 'd') select(null)
         else if (key === 'a') select({ x: 0, y: 0, w: map.w, h: map.h })
-        else if (key === 's') save(-1)
+        else if (key === 'n' && e.shiftKey) {
+          if (uv) switchView('Split')
+          scrollLayers()
+          layerAction('add', map.active)
+        } else if (key === 's') save(e.shiftKey ? -1 : 'project')
         else return
       } else if (key === ' ') {
         hold(true)
       } else if (key === 'x') swapColors()
-      else if ('1234'.includes(key) && key.length === 1) channel(+key - 1)
+      else if (key === 'u') switchView(uv ? 'Split' : 'UV')
+      else if (!uv && '1234'.includes(key) && key.length === 1)
+        channel(+key - 1)
       else if (key === '[' || key === ']')
         update({
           size: Math.min(256, Math.max(1, cfg.size + (key === '[' ? -1 : 1))),
@@ -369,9 +727,16 @@ export default function Editor({ logo, keys, project, close, help }) {
       e.preventDefault()
     }
     function release(e) {
+      if (e.key === 'Alt') {
+        if (alt) e.preventDefault()
+        setAlt(false)
+        if (gesture.current?.tool === 'Eyedropper' && !gesture.current.explicit)
+          finish()
+      }
       if (e.key === ' ') hold(false)
     }
     function blur() {
+      setAlt(false)
       hold(false)
       finish()
     }
@@ -384,7 +749,20 @@ export default function Editor({ logo, keys, project, close, help }) {
       window.removeEventListener('blur', blur)
     }
   })
-  const paint = { map, cfg, selection, events, linked }
+  const paint = {
+    map,
+    cfg,
+    selection,
+    events,
+    linked,
+    uv,
+    face: uv || dialog === 'face' ? face : null,
+    hint: uv
+      ? 'Click to select a face'
+      : project.creator && !project.assigned
+        ? 'Click a face to start mapping'
+        : null,
+  }
   return (
     <div className="editor">
       <header className="bar editbar">
@@ -420,11 +798,12 @@ export default function Editor({ logo, keys, project, close, help }) {
             ['3D', Box],
             ['Split', Columns2],
             ['2D', Image],
+            ['UV', Grid2X2],
           ].map(([t, I]) => (
             <button
               aria-pressed={view === t}
               key={t}
-              onClick={() => setView(t)}
+              onClick={() => switchView(t)}
             >
               <I />
               {t}
@@ -435,7 +814,7 @@ export default function Editor({ logo, keys, project, close, help }) {
         {keys}
         <Button onClick={() => show('export')} disabled={busy}>
           <Download />
-          Export<span className="hidden lg:inline">maps</span>
+          Export
         </Button>
       </header>
       <div className="workspace">
@@ -465,16 +844,44 @@ export default function Editor({ logo, keys, project, close, help }) {
         </nav>
         <main className="work">
           <div className="maps">
-            {names.map((n, i) => (
-              <button
-                key={n}
-                aria-pressed={i === index}
-                onClick={() => channel(i)}
+            {uv ? (
+              <>
+                <Grid2X2 size={16} className="text-primary" />
+                <span className="text-xs">
+                  {setting
+                    ? 'Drag across the texture to set UV'
+                    : 'Select and move UVs'}
+                </span>
+                <div className="grow" />
+                <button onClick={() => switchView('Split')}>
+                  Back to paint <ChevronRight size={14} />
+                </button>
+              </>
+            ) : (
+              names.map((n, i) => (
+                <button
+                  key={n}
+                  aria-pressed={i === index}
+                  onClick={() => channel(i)}
+                >
+                  <i className={'orb orb' + i} />
+                  {n}
+                </button>
+              ))
+            )}
+            {project.creator && !uv && (
+              <label
+                className="autoface"
+                title="Assign a white patch immediately on the first brush click"
               >
-                <i className={'orb orb' + i} />
-                {n}
-              </button>
-            ))}
+                <input
+                  type="checkbox"
+                  checked={auto}
+                  onChange={(e) => autoSet(e.target.checked)}
+                />
+                Auto new face
+              </label>
+            )}
           </div>
           <div className={'views mode' + view}>
             {view !== '2D' && (
@@ -495,20 +902,67 @@ export default function Editor({ logo, keys, project, close, help }) {
             )}
           </div>
         </main>
-        <Inspector
-          tool={tool}
-          map={map}
-          cfg={cfg}
-          update={update}
-          colors={colors[index]}
-          recent={recent[index]}
-          setColor={setColor}
-          swapColors={swapColors}
-          selection={selection}
-          clear={() => select(null)}
-        />
+        <aside ref={sidebar} className="inspector" key={uv ? 'uv' : 'paint'}>
+          {uv ? (
+            <UVPanel
+              {...{
+                project,
+                face,
+                choose: chooseFace,
+                newFace,
+                reference,
+                setting,
+                modify,
+                pack: show,
+                ...patchProps,
+              }}
+            />
+          ) : (
+            <>
+              <Inspector
+                fold={fold}
+                setFold={setFold}
+                tool={tool}
+                map={map}
+                cfg={cfg}
+                update={update}
+                colors={colors[index]}
+                recent={recent[index]}
+                setColor={setColor}
+                swapColors={swapColors}
+                selection={selection}
+                clear={() => select(null)}
+              />
+              <LayersPanel
+                map={map}
+                act={layerAction}
+                activate={(id) => {
+                  map.active = id
+                  redraw((n) => n + 1)
+                }}
+                version={version}
+              />
+            </>
+          )}
+        </aside>
       </div>
       <i ref={marker} className="modelmarker" />
+      {sample && (
+        <div
+          aria-label="Sample preview"
+          className="sample-ring"
+          style={{
+            left: sample.x,
+            top: sample.y,
+            '--new': sample.now,
+            '--old': sample.before,
+          }}
+        >
+          <output style={{ top: sample.y > innerHeight - 100 ? -34 : 112 }}>
+            {sample.now.toUpperCase()}
+          </output>
+        </div>
+      )}
       <footer className="status">
         <span className="flex items-center gap-2">
           <b />
@@ -518,12 +972,22 @@ export default function Editor({ logo, keys, project, close, help }) {
           {map.w} × {map.h} px
         </span>
         <span>{map.stats.unique.toLocaleString()} colors</span>
+        <button
+          onClick={() => {
+            if (uv) switchView('Split')
+            scrollLayers()
+          }}
+          className="hidden md:flex items-center gap-1 truncate max-w-36"
+        >
+          <Layers size={12} />
+          {map.current.name}
+        </button>
         <span ref={pos} className="whitespace-pre font-mono" />
         <span className="grow" />
         <span className="hidden md:inline">
           {project.triangles.toLocaleString()} triangles
         </span>
-        <span>{dirty.current ? 'Unexported edits' : 'Local session'}</span>
+        <span>{status}</span>
       </footer>
       {endpoints && (
         <svg className="guideline">
@@ -555,12 +1019,82 @@ export default function Editor({ logo, keys, project, close, help }) {
       )}
       <Dialog open={!!dialog} onOpenChange={(v) => !v && show('')}>
         <DialogContent>
-          {dialog === 'new' ? (
+          {dialog === 'pack' || dialog === 'shrink' ? (
+            <>
+              <DialogTitle>
+                {dialog === 'shrink'
+                  ? 'Optimize texture size?'
+                  : 'Optimize atlas layout?'}
+              </DialogTitle>
+              <DialogDescription>
+                {dialog === 'shrink'
+                  ? 'Packs regions into a tight rectangle without scaling pixels.'
+                  : 'Packs regions on the current canvas.'}{' '}
+                Every layer moves with its UVs. Unreferenced pixels may be
+                discarded. You can undo this change.
+              </DialogDescription>
+              <div className="flex justify-end gap-2 mt-5">
+                <Button variant="ghost" onClick={() => show('')}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={() => {
+                    show('')
+                    const ok = edit(
+                      () => optimize(project, dialog === 'shrink'),
+                      'atlas',
+                    )
+                    if (ok) flash('Packed atlas · ' + map.w + ' × ' + map.h)
+                    else if (
+                      ok === false &&
+                      project.maps.every((m) => m.w === map.w && m.h === map.h)
+                    )
+                      flash('No tighter layout found')
+                  }}
+                >
+                  Optimize
+                </Button>
+              </div>
+            </>
+          ) : dialog === 'face' ? (
+            <>
+              <DialogTitle>Map face {face?.id + 1}</DialogTitle>
+              <DialogDescription>
+                Create a white patch in the first free space, or reuse pixels
+                already on the texture.
+              </DialogDescription>
+              <div className="my-5">
+                <PatchSize {...patchProps} />
+              </div>
+              <label className="flex gap-2 items-center text-xs mb-5">
+                <input
+                  type="checkbox"
+                  checked={auto}
+                  onChange={(e) => autoSet(e.target.checked)}
+                />
+                Automatically create new faces with the brush
+              </label>
+              <div className="flex gap-2">
+                <Button className="flex-1" onClick={() => newFace(face)}>
+                  <FilePlus2 />
+                  New face
+                </Button>
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={reference}
+                >
+                  <Grid2X2 />
+                  Set UV
+                </Button>
+              </div>
+            </>
+          ) : dialog === 'new' ? (
             <>
               <DialogTitle>Open another model?</DialogTitle>
               <DialogDescription>
                 {dirty.current
-                  ? 'You have unexported edits. Export your maps first to keep them.'
+                  ? 'Save your project to keep its layers, texture maps and UV edits.'
                   : 'This will close the current editing session.'}
               </DialogDescription>
               <div className="flex gap-2 justify-end mt-6">
@@ -568,8 +1102,8 @@ export default function Editor({ logo, keys, project, close, help }) {
                   Cancel
                 </Button>
                 {dirty.current && (
-                  <Button variant="outline" onClick={() => save(-1)}>
-                    Export first
+                  <Button variant="outline" onClick={() => save('project')}>
+                    Save first
                   </Button>
                 )}
                 <Button onClick={close}>
@@ -579,10 +1113,29 @@ export default function Editor({ logo, keys, project, close, help }) {
             </>
           ) : (
             <>
-              <DialogTitle>Export texture maps</DialogTitle>
+              <DialogTitle>Save and export</DialogTitle>
               <DialogDescription>
-                Save PNGs at their original resolutions.
+                Save layers and UVs in a project, or export flattened maps and a
+                static mesh.
               </DialogDescription>
+              <Button
+                className="mt-4 w-full"
+                variant="outline"
+                disabled={busy}
+                onClick={() => save('project')}
+              >
+                <Save /> Save editable project (.texel)
+              </Button>
+              <button
+                className="exportrow"
+                disabled={busy}
+                onClick={() => save('mesh')}
+              >
+                <Box />
+                Mesh with edited UVs (.obj)
+                <span className="grow" />
+                <Download />
+              </button>
               {project.maps.map((m, i) => (
                 <button
                   className="exportrow"

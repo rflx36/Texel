@@ -4,10 +4,40 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 
 ## Start a project
 
-1. Drop an FBX and up to four images together. Use a binary FBX with UVs on each mesh. Filenames containing BaseColor, Albedo, Normal, Roughness, Metalness or Metallic are recognized automatically.
-2. Check the four slots before starting. Click any slot to replace a map. Missing maps use neutral defaults at the first available map resolution, or 1024 × 1024 without images.
-3. Paint in either view. Your changes update the model and the editable texture in memory. Use the sun icon to isolate the selected map. The wireframe icon shows the UV triangles. Right drag orbits, middle drag pans and scrolling zooms.
-4. Use **Export maps** to download individual PNGs or a ZIP with all four. Edited files keep each map’s dimensions. Save before closing or reloading. Reopen the FBX and the exported PNGs together to resume editing. The original files remain unchanged.
+- **FBX only** starts a new 8 × 8 black atlas with all faces unassigned, even if the model already has UVs. Try **Try blank atlas** for a demo. The included `test/NoUV-Cube.fbx` is a small test model.
+- **FBX with images** uses the existing first UV set and keeps each image's resolution. Drop up to four PNG, JPEG or WebP files. Review the slots before painting. Missing maps get neutral values.
+- **Open sample** loads Rattlejaw with four maps. **Import files** also opens a single saved .texel project.
+
+## Create and edit UVs
+
+1. Click a gray face and choose **New face** for a white patch. **Auto** projects the original face and rounds its dimensions to whole pixels. The default treats 4 source units as 1 meter and uses 10 pixels per meter. A 4 × 2 stud face gets 10 × 5 pixels. Pick 16 or 32 px/m, enter another density, or change the conversion. Choose FBX units to use the file’s centimeter scale. **Manual** exposes width and height in pixels. Sizing changes affect new patches. Enable **Auto new face** for one-click allocation with the brush. Paint again to apply the foreground color.
+2. **Set UV** reuses existing pixels. Click one pixel or drag across the desired rectangle. Faces sharing the same region reflect the same paint. This changes the mapping without copying pixels.
+3. **UV** opens the 3D and texture views side by side. Select a face in either view, drag its polygon, drag a corner, edit its pixel bounds or rotate and flip the UVs. Unassign frees the area without clearing its pixels. Return to **Split** to paint.
+4. A model-only atlas allocates from the top left and doubles when another patch won't fit, up to 4096 × 4096. The editor copies existing pixels at their original scale and adjusts UVs. Imported maps keep their dimensions.
+5. **Optimize layout** moves mapped regions on every layer, keeping overlapping references together. Layout preserves the current canvas dimensions. **Optimize size** searches several packing orders and rectangular canvas sizes for the lowest pixel count it finds, including sizes smaller than 8 × 8. It does not resample paint or guarantee a global minimum. A cropped creator atlas returns to square power-of-two sizes when it needs to grow. Packing requires equal map sizes and UVs inside the atlas. Save first if you need unreferenced artwork or padding. Packing may discard it.
+6. Use the sun icon to isolate the active map. Right drag orbits, middle drag pans and scrolling zooms. The wireframe button shows mapped polygon edges.
+
+## Color and layers
+
+With Brush active, hold Alt (Option on Mac) and drag in the texture or over a mapped surface. The top half of the ring shows the current pixel, the bottom half shows the starting foreground, and the label shows the hex code. Release Alt to return to the brush. Sampling uses the visible map before lighting. The final sample joins Recent. Use the triangle or square button next to the hex code to change the picker shape. The vertical rainbow adjusts hue.
+
+Tool settings and Map palette expand independently. Scroll down for Layers or click the active layer name in the footer.
+
+Every map has its own layer stack. Select **Layers** to add, rename, duplicate, reorder, lock, hide, merge down or delete. Choose Normal, Multiply, Screen or Overlay and set layer opacity. Both views paint on the selected layer. The eyedropper and magic wand sample the visible composite.
+
+**Magic wand** selects similar pixels. Tolerance sets the maximum difference per RGBA channel. Turn off contiguous mode for disconnected matches. Shift-click adds and Alt-click subtracts. Feather softens the mask in pixels and adjusts the existing selection. Switch to a paint tool to use the selection.
+
+## Session recovery
+
+Texel saves the active project locally every 30 seconds and immediately attempts a save when the page is hidden or closed. Reload the same address in the same browser profile to recover maps, layers, UVs, selection, tools, colors, views and undo/redo history. The footer shows save status. Opening another project replaces this single recovery slot. Multiple tabs on the same origin share it.
+
+Compact checkpoints use localStorage. Larger checkpoints use IndexedDB. Local file storage depends on browser permissions and may be isolated by file path. For a consistent address use the local preview server. Clearing site data or closing a private browsing session can remove recovery. If a save fails or is still pending, export a .texel backup before leaving.
+
+## Save and export
+
+Save a **.texel** project to keep the source FBX, UVs, map layers and restore pixels. Reopen it using Import files. Save before closing or refreshing. Undo history, tool settings and selections are included in local recovery only. The original files remain unchanged.
+
+Export individual flattened PNGs or all four in a ZIP. Export the static OBJ separately for edited UVs and apply the PNGs in your target application. Finish assigning all faces first. The OBJ omits rigs, animation and material files. The gray unmapped preview is editor-only.
 
 ## Tools
 
@@ -16,16 +46,20 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 | B | Brush with square or round tip, hardness, opacity and optional center-to-edge gradient |
 | E | Restore pixels from import or erase to transparency |
 | [ and ] | Decrease or increase tip size in pixels |
+| W | Magic wand |
+| U | Toggle UV editor |
+| Ctrl Shift N | Add layer |
 | M | Rectangular selection in texture space |
 | G | Fill matching pixels within the selection or map. Adjust tolerance and contiguous mode |
 | Shift G | Drag a linear or radial gradient across the selection or entire map |
-| I or Alt-click | Pick the active map’s underlying pixel |
+| I or Alt-drag | Continuously sample the active map |
 | X | Swap the two colors or endpoint values |
 | H or hold Space | Navigate |
 | 1 – 4 | Base color, normal, roughness and metallic |
 | Ctrl A / Ctrl D | Select all / deselect |
 | Ctrl Z / Ctrl Shift Z | Undo / redo |
-| Ctrl S | Export all four maps |
+| Ctrl S | Save editable project |
+| Ctrl Shift S | Export all four maps |
 | ? | Show shortcuts |
 
 Command works in place of Ctrl on Mac. Escape cancels a stroke or clears a selection. Undo and redo are shared across channels, up to 60 actions or approximately 96 MiB of changed areas, with the latest action retained.
@@ -36,11 +70,10 @@ The color controls show recent colors, common swatches, distinct visible RGB val
 
 The normal picker uses tangent-space positive Y up. Painted normals are renormalized. Roughness and metallic are grayscale. Each map remembers its two gradient values and gradient brush toggle. Only the base-color alpha cuts out the visible mesh.
 
-The app uses one shared material and the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. It does not author UVs or export mesh changes. Shared or mirrored UVs repeat the same edits, including on Rattlejaw. The brush acts in texture space, so a wide brush can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
+The app uses one shared material and the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. Shared or mirrored UVs repeat the same edits, including on Rattlejaw. On a new atlas, 3D brush dabs are clipped to the face’s UV bounds. Painting in 2D or on imported maps can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
 
 ## Development
 
-With Node.js 22.17 or a compatible Vite runtime, run `npm ci`, `npm run dev`, and open the loopback URL Vite prints. Run `npm test` for painting tests. Run `npm run build` to generate the web root in `dist` and the standalone `dist/Texel.html`. The optional Blender helper recreates the sample mesh from the related Rattlejaw project. Its output is already included.
+With Node.js 22.17 or a compatible Vite runtime, run `npm ci`, `npm run dev`, and open the loopback URL Vite prints. Run `npm test` for painting, selection, layer and atlas tests. The Vite plugin in `vite.config.js` captures polygon boundaries during FBX triangulation. Check this hook when upgrading Three.js. Run `npm run build` to generate the web root in `dist` and the standalone `dist/Texel.html`. The optional Blender helper recreates the sample mesh from the related Rattlejaw project. Its output is already included.
 
 The source package includes the sample and third-party license notices. Keep your project files local unless you choose to share them.
-

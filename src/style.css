@@ -1040,7 +1040,7 @@ input[type='range']::-webkit-slider-thumb {
   position: absolute;
   min-width: 6px;
   min-height: 6px;
-  outline: 2px solid #b6f767;
+  outline: 1px solid #14181e;
   outline-offset: 2px;
 }
 @media (min-width: 761px) and (max-height: 750px) {
@@ -1058,5 +1058,319 @@ input[type='range']::-webkit-slider-thumb {
   }
   .swatches {
     margin-top: 6px;
+  }
+}
+.panels {
+  padding: 10px 14px;
+  position: sticky;
+  top: 0;
+  background: #1d1e22;
+  z-index: 4;
+  border-bottom: 1px solid #32343b;
+  grid-column: 1/-1;
+}
+.panels .choice button {
+  padding: 7px;
+}
+.panels .choice button[aria-pressed='true'] svg {
+  color: var(--color-primary);
+}
+.field {
+  color: #efeff0;
+  background: #15161a;
+  border: 1px solid #393b41;
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 7px 9px;
+  min-width: 0;
+}
+.field:focus {
+  outline: 1px solid var(--color-primary);
+}
+.field[type='number'] {
+  width: 63px;
+  padding: 6px;
+}
+.uvfields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 15px;
+}
+.uvfields label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #b6bbc5;
+  font-size: 12px;
+}
+.layer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px 6px 3px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+.layer:hover {
+  background: #292a30;
+}
+.layer.selected {
+  background: #33382e;
+  border-color: #b6f76760;
+}
+.layer canvas {
+  width: 36px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: repeating-conic-gradient(#2d2f36 0 25%, #393a41 0 50%) 0/9px 9px;
+  border-radius: 3px;
+}
+.autoface {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  white-space: nowrap;
+  color: #d2d5dd;
+  font-size: 12px;
+}
+input[type='checkbox'] {
+  accent-color: var(--color-primary);
+}
+.rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.pixels {
+  background-image:
+    linear-gradient(to right, #89899540 1px, transparent 1px),
+    linear-gradient(#89899540 1px, transparent 1px);
+}
+@media (max-width: 1050px) {
+  .modeUV {
+    flex-direction: column;
+  }
+}
+@media (max-width: 760px) {
+  .panels {
+    padding: 4px;
+  }
+  .layers {
+    grid-column: 1/-1;
+  }
+}
+.inspector {
+  width: 292px;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.inspector section {
+  padding: 13px 16px;
+}
+.disclosure {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.disclosure svg {
+  color: #a6a8af;
+}
+.disclosure[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.disclosure:hover h3 {
+  color: var(--color-primary);
+}
+.colorhead {
+  gap: 5px;
+}
+.colorhead .hexinput {
+  margin: 0;
+  padding: 4px 6px;
+  width: 76px;
+}
+.hexinput input {
+  font-family: monospace;
+  letter-spacing: 0.3px;
+  text-align: center;
+}
+.colorhead .smallchip {
+  width: 21px;
+  height: 21px;
+}
+.spectrum {
+  display: flex;
+  gap: 17px;
+  padding: 3px 4px 4px;
+  align-items: stretch;
+  height: 148px;
+}
+.sv {
+  flex: 1;
+  touch-action: none;
+  position: relative;
+  cursor: crosshair;
+}
+.sv canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+}
+.sv i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #111b;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.spectrum input.hue {
+  writing-mode: vertical-lr;
+  direction: ltr;
+  appearance: none;
+  height: 100%;
+  width: 16px;
+  flex: none;
+  border-radius: 3px;
+  background: linear-gradient(
+    to bottom,
+    #f00,
+    #ff0,
+    #0f0,
+    #0ff,
+    #00f,
+    #f0f,
+    #f00
+  );
+  cursor: ns-resize;
+  touch-action: none;
+}
+.spectrum input.hue::-webkit-slider-thumb {
+  width: 20px;
+  height: 5px;
+  outline: 2px solid white;
+  box-shadow: 0 0 0 3px #151516a0;
+  border-radius: 1px;
+}
+.spectrum input.hue::-moz-range-thumb {
+  width: 20px;
+  height: 5px;
+  border: 2px solid white;
+  border-radius: 1px;
+  background: transparent;
+}
+.layercount {
+  font-size: 11px;
+  font-weight: 500;
+  color: #a8aab1;
+  margin-left: 4px;
+}
+.layers .mb-3 {
+  margin-bottom: 7px;
+}
+.layers .mt-4 {
+  margin-top: 10px;
+}
+.layers .layer {
+  padding-block: 4px;
+}
+.layers h4 {
+  margin: 10px 0 5px;
+}
+.sizing {
+  display: grid;
+  gap: 10px;
+  font-size: 12px;
+}
+.density,
+.density label,
+.sizing label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.density label {
+  margin-right: auto;
+}
+.sizing .field[type='number'] {
+  width: 54px;
+}
+.density button {
+  border: 1px solid #414149;
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+.density button[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.sample-ring {
+  position: fixed;
+  pointer-events: none;
+  z-index: 90;
+  transform: translate(-50%, -50%);
+  width: 100px;
+  height: 100px;
+}
+.sample-ring:before {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: 100%;
+  background: linear-gradient(var(--new) 50%, var(--old) 50%);
+  border: 3px solid #77797c;
+  mask: radial-gradient(circle, transparent 44%, black 45%);
+}
+.sample-ring:after {
+  content: '';
+  position: absolute;
+  inset: 16px;
+  border-radius: 100%;
+  border: 3px solid #828386;
+  box-shadow:
+    0 0 0 1px #0005,
+    0 0 0 15px #ffffff12,
+    0 0 0 16px #111a;
+}
+.sample-ring output {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #11131aea;
+  color: white;
+  font: 12px monospace;
+  border: 1px solid #ffffff38;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+@media (max-width: 1050px) {
+  .inspector {
+    width: 270px;
+  }
+  .inspector section {
+    padding: 12px;
+  }
+  .spectrum {
+    height: 132px;
+  }
+}
+@media (max-width: 760px) {
+  .inspector {
+    width: 100%;
+    display: block;
+  }
+  .inspector section {
+    padding: 10px 16px;
+  }
+  .spectrum {
+    max-width: 320px;
   }
 }

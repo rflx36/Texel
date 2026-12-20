@@ -1,0 +1,282 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
+import {
+  assign,
+  setupFaces,
+  allocate,
+  optimize,
+  syncUV,
+  firstFit,
+  faceSize,
+} from '../src/atlas.js'
+import { solid, layer, editLayer, compose } from '../src/layers.js'
+import { wand, soften } from '../src/selection.js'
+import {
+  encodeSession,
+  decodeSession,
+  capture,
+  swapSnapshot,
+} from '../src/session.js'
+import { Stroke, swap } from '../src/paint.js'
+
+function scene() {
+  const g = new BufferGeometry()
+  g.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array(6 * 6 * 3), 3),
+  )
+  g.userData.polygons = Array.from({ length: 6 }, (_, i) => [
+    6 * i,
+    [3, 0, 1, 1, 2, 3],
+  ])
+  const p = {
+    creator: true,
+    meshes: [new Mesh(g)],
+    maps: Array.from({ length: 4 }, (_, index) => {
+      const data = solid(8, 8, index)
+      const l = layer('Background', data, data.slice())
+      return { w: 8, h: 8, index, layers: [l], active: l.id }
+    }),
+  }
+  setupFaces(p)
+  return p
+}
+test('a mesh with no UVs starts black, each polygon owns both triangles', () => {
+  const p = scene(),
+    m = p.meshes[0]
+  assert.equal(m.faceLookup[0], m.faceLookup[1])
+  assert.equal(p.assigned, 0)
+  assert.equal(p.maps[0].layers[0].data[0], 0)
+  const patch = allocate(p, p.faces[0], 4, 4)
+  syncUV(p)
+  assert.deepEqual(patch, { x: 0, y: 0, w: 4, h: 4 })
+  assert.equal(p.maps[0].layers[0].data[0], 255)
+  assert.equal(p.maps[0].layers[0].data[4 * 4], 0)
+  assert.equal(m.geometry.attributes.uv.getX(2), 0.5)
+  assert.equal(m.geometry.groups[0].count, 6)
+})
+test('growth preserves all layers and restore pixels across four maps and halves UV scale', () => {
+  const p = scene()
+  for (let i = 0; i < 4; i++)
+    assert.deepEqual(allocate(p, p.faces[i], 4, 4), {
+      x: (i % 2) * 4,
+      y: Math.floor(i / 2) * 4,
+      w: 4,
+      h: 4,
+    })
+  for (const m of p.maps) {
+    editLayer(m, 'add', m.active)
+    m.layers.forEach((l, i) => {
+      l.data[36] = 20 + i + m.index
+      l.original[36] = 50 + i + m.index
+    })
+  }
+  assert.deepEqual(allocate(p, p.faces[4], 4, 4), { x: 8, y: 0, w: 4, h: 4 })
+  syncUV(p)
+  for (const m of p.maps) {
+    assert.equal(m.w, 16)
+    assert.equal(m.h, 16)
+    m.layers.forEach((l, i) => {
+      assert.equal(l.data[68], 20 + i + m.index)
+      assert.equal(l.original[68], 50 + i + m.index)
+    })
+  }
+  assert.equal(p.meshes[0].geometry.attributes.uv.getX(2), 0.25)
+})
+test('packing preserves shared subregions and shrinks a sparse atlas', () => {
+  const p = scene()
+  for (let i = 0; i < 5; i++) allocate(p, p.faces[i], 4, 4)
+  p.faces.slice(0, 4).forEach((f) => (f.points = null))
+  assign(p.faces[5], { x: 10, y: 2, w: 1, h: 1 })
+  for (const m of p.maps) m.layers[0].data[(16 * 2 + 10) * 4] = 81
+  assert.ok(optimize(p, true))
+  assert.deepEqual(p.faces[4].points[0], [0, 0])
+  assert.deepEqual(p.faces[5].points[0], [2, 2])
+  for (const m of p.maps) {
+    assert.equal(m.w, 4)
+    assert.equal(m.layers[0].data[(4 * 2 + 2) * 4], 81)
+  }
+})
+test('row-major placement handles uneven occupied rectangles', () => {
+  const used = [
+    { x: 0, y: 0, w: 5, h: 2 },
+    { x: 5, y: 0, w: 3, h: 6 },
+  ]
+  assert.deepEqual(firstFit(used, 8, 8, 3, 1), { x: 0, y: 2, w: 3, h: 1 })
+})
+test('layer opacity, visibility, blend mode, duplication and merge', () => {
+  const l = layer('Base', new Uint8ClampedArray([100, 100, 100, 255]))
+  const m = {
+    w: 1,
+    h: 1,
+    layers: [l],
+    active: l.id,
+    merged: new Uint8ClampedArray(4),
+  }
+  editLayer(m, 'duplicate', l.id)
+  m.layers[1].data[0] = 200
+  editLayer(m, 'change', m.active, { opacity: 50 })
+  compose(m)
+  assert.equal(m.merged[0], 150)
+  editLayer(m, 'change', m.active, { visible: false })
+  compose(m)
+  assert.equal(m.merged[0], 100)
+  editLayer(m, 'change', m.active, { visible: true, blend: 'Multiply' })
+  compose(m)
+  assert.equal(m.merged[0], 89)
+  editLayer(m, 'merge', m.active)
+  assert.equal(m.layers.length, 1)
+  assert.equal(m.layers[0].data[0], 89)
+})
+test('wand tolerance, disconnected regions, add, subtract and feather affect paint', () => {
+  const data = new Uint8ClampedArray(
+      [10, 12, 80, 10].flatMap((v) => [v, v, v, 255]),
+    ),
+    p = { x: 0, y: 0 }
+  const a = wand(data, 4, 1, p, { tolerance: 2 })
+  assert.deepEqual([...a.mask], [255, 255, 0, 0])
+  const b = wand(data, 4, 1, p, { tolerance: 0, contiguous: false })
+  assert.deepEqual([...b.mask], [255, 0, 0, 255])
+  const c = wand(data, 4, 1, { x: 3, y: 0 }, {}, a, 'add')
+  assert.deepEqual([...c.mask], [255, 255, 0, 255])
+  assert.deepEqual(
+    [...wand(data, 4, 1, p, {}, c, 'subtract').mask],
+    [0, 0, 0, 255],
+  )
+  const selection = soften(a.hard, 4, 1, 1)
+  assert.deepEqual([...selection.mask], [255, 170, 85, 0])
+  const s = new Stroke(
+    { w: 4, h: 1, data },
+    { selection, color: '#ffffff', end: '#000000', opacity: 100 },
+  )
+  for (let x = 0; x < 4; x++) s.paint(x, 0)
+  assert.equal(data[0], 255)
+  assert.equal(data[4], 174)
+  assert.equal(data[8], 138)
+  assert.equal(data[12], 10)
+})
+test('layout preserves canvas, size removes unused columns and a cropped atlas can grow again', () => {
+  const p = scene()
+  assign(p.faces[0], { x: 5, y: 3, w: 3, h: 5 })
+  assign(p.faces[1], { x: 0, y: 0, w: 2, h: 5 })
+  assert.ok(optimize(p))
+  assert.equal(p.maps[0].w, 8)
+  assert.ok(optimize(p, true))
+  assert.equal(p.maps[0].w * p.maps[0].h, 25)
+  allocate(p, p.faces[2], 2, 1)
+  assert.equal(p.maps[0].w, 8)
+  assert.equal(p.maps[0].h, 8)
+})
+test('three equal squares compact into a strip without resampling', () => {
+  const p = scene()
+  for (let i = 0; i < 3; i++) allocate(p, p.faces[i], 4, 4)
+  assert.ok(optimize(p, true))
+  assert.equal(p.maps[0].w * p.maps[0].h, 48)
+})
+test('texel density uses scaled model dimensions without viewport normalization', () => {
+  const p = scene(),
+    f = p.faces[0],
+    m = p.meshes[0]
+  p.model = new Group()
+  p.model.scale.setScalar(0.07)
+  p.model.position.set(7, 2, 0)
+  p.model.add(m)
+  m.scale.set(2, 1, 1)
+  m.rotation.z = 0.75
+  m.userData.unitScaleFactor = 100
+  p.model.updateMatrixWorld(true)
+  const positions = [
+    [0, 0, 0],
+    [2, 0, 0],
+    [2, 2, 0],
+    [0, 2, 0],
+  ]
+  f.vertices.forEach((v, i) =>
+    m.geometry.attributes.position.setXYZ(v, ...positions[i]),
+  )
+  const settings = { mode: 'Auto', density: 10, studs: 4, units: 'studs' }
+  const dims = (patch) => {
+    const { w, h } = faceSize(p, f, { ...settings, ...patch })
+    return [w, h]
+  }
+  assert.deepEqual(dims(), [10, 5])
+  assert.deepEqual(dims({ density: 16 }), [16, 8])
+  assert.deepEqual(dims({ units: 'fbx' }), [40, 20])
+  assert.deepEqual(dims({ mode: 'Manual', w: 3, h: 7 }), [3, 7])
+})
+function recoverable() {
+  const p = scene()
+  p.name = 'Recovery'
+  p.buffer = new Uint8Array([1, 2, 3]).buffer
+  for (const m of p.maps) {
+    m.update = () => {}
+    Object.defineProperty(m, 'data', {
+      get() {
+        return this.layers.find((l) => l.id === this.active).data
+      },
+    })
+  }
+  return p
+}
+test('session restores selection, layers, shared buffers and both history stacks across UV and growth edits', async () => {
+  const p = recoverable(),
+    m = p.maps[0],
+    undo = [],
+    redo = []
+  const snap = (type) => ({
+    map: m,
+    type,
+    before: capture(p, m, type),
+    bytes: 100,
+  })
+  undo.push(snap('layer'))
+  editLayer(m, 'add', m.active)
+  const stroke = new Stroke(m, {
+    tool: 'Brush',
+    color: '#204060',
+    end: '#ffffff',
+    opacity: 100,
+  })
+  stroke.paint(1, 1)
+  undo.push({ ...stroke.patch(), layer: m.active })
+  undo.push(snap('layer'))
+  editLayer(m, 'change', m.active, { opacity: 50 })
+  undo.push(snap('atlas'))
+  allocate(p, p.faces[0], 10, 8)
+  const uv = snap('uv')
+  assign(p.faces[1], { x: 3, y: 3, w: 1, h: 1 })
+  swapSnapshot(p, uv)
+  redo.push(uv)
+  const selection = soften(new Uint8Array(256).fill(255), 16, 16, 1)
+  const archive = encodeSession(
+    p,
+    { undo, redo },
+    { index: 0, selection, view: 'UV' },
+  )
+  const restored = await decodeSession(archive, recoverable)
+  const r = restored.maps[0],
+    hist = restored.restored.history
+  assert.equal(restored.restored.ui.view, 'UV')
+  assert.deepEqual(restored.restored.ui.selection.mask, selection.mask)
+  assert.equal(r.w, 16)
+  assert.equal(r.data[68], 32)
+  assert.equal(r.layers[1].opacity, 50)
+  const link = hist.redo.pop()
+  swapSnapshot(restored, link)
+  assert.deepEqual(restored.faces[1].points[0], [3, 3])
+  swapSnapshot(restored, link)
+  swapSnapshot(restored, hist.undo.pop())
+  assert.equal(r.w, 8)
+  assert.equal(r.data[36], 32)
+  const opacity = hist.undo.pop()
+  swapSnapshot(restored, opacity)
+  const brush = hist.undo.pop()
+  assert.equal(r.active, brush.layer)
+  swap(brush)
+  assert.equal(r.data[36], 0)
+  swapSnapshot(restored, opacity)
+  assert.equal(r.data[36], 0)
+  swapSnapshot(restored, hist.undo.pop())
+  assert.equal(r.layers.length, 1)
+})

@@ -6,6 +6,8 @@ import {
   Minus,
   Check,
   ChevronRight,
+  Triangle,
+  Square,
 } from 'lucide-react'
 import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
@@ -113,26 +115,45 @@ function Swatches({ colors, onPick }) {
     </div>
   )
 }
-function Spectrum({ value, set }) {
+function Spectrum({ value, set, triangle }) {
   const [h, s, v] = hsv(value),
-    saved = useRef(h)
+    saved = useRef(h),
+    ref = useRef(null)
   if (s && v) saved.current = h
   const hue = saved.current
+  useEffect(() => {
+    const canvas = ref.current,
+      ctx = canvas.getContext('2d'),
+      { width: w, height: t } = canvas
+    ctx.clearRect(0, 0, w, t)
+    const pure = rgb(fromHSV(hue, 1, 1))
+    // Each row spans the full saturation range at a fixed value.
+    for (let y = 0; y < t; y++) {
+      const value = 1 - y / t,
+        x = triangle ? ((1 - value) * w) / 2 : 0
+      const gradient = ctx.createLinearGradient(x, 0, w - x, 0)
+      gradient.addColorStop(0, gray(value * 255))
+      gradient.addColorStop(1, hex(pure.map((c) => c * value)))
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, y, w, 1)
+    }
+  }, [hue, triangle])
   function pick(e) {
-    const r = e.currentTarget.getBoundingClientRect()
+    const r = e.currentTarget.getBoundingClientRect(),
+      y = clamp((e.clientY - r.top) / r.height)
+    const x = clamp((e.clientX - r.left) / r.width)
     set(
       fromHSV(
         hue,
-        clamp((e.clientX - r.left) / r.width),
-        1 - clamp((e.clientY - r.top) / r.height),
+        triangle ? clamp((x - y / 2) / Math.max(0.0001, 1 - y)) : x,
+        1 - y,
       ),
     )
   }
   return (
-    <>
+    <div className="spectrum">
       <div
-        className="sat"
-        style={{ backgroundColor: 'hsl(' + hue + ' 100% 50%)' }}
+        className="sv"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           pick(e)
@@ -141,33 +162,41 @@ function Spectrum({ value, set }) {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e)
         }}
       >
-        <i style={{ left: s * 100 + '%', top: (1 - v) * 100 + '%' }} />
+        <canvas
+          width="480"
+          height="320"
+          ref={ref}
+          style={{
+            clipPath: triangle ? 'polygon(0 0,100% 0,50% 100%)' : 'none',
+          }}
+        />
+        <i
+          style={{
+            left: 100 * (triangle ? (1 - v) / 2 + s * v : s) + '%',
+            top: (1 - v) * 100 + '%',
+            backgroundColor: value,
+          }}
+        />
       </div>
       <input
         className="hue"
         type="range"
         aria-label="Hue"
-        value={Math.round(hue)}
         min={0}
         max={359}
+        value={Math.round(hue)}
         onChange={(e) => {
           saved.current = +e.target.value
           set(fromHSV(saved.current, s || 1, v || 1))
         }}
       />
-    </>
+    </div>
   )
 }
 function ColorInput({ value, set }) {
   const [draft, edit] = useState(null)
   return (
     <div className="hexinput">
-      <input
-        aria-label="Choose color"
-        type="color"
-        value={value}
-        onChange={(e) => set(e.target.value)}
-      />
       <input
         aria-label="Hex color"
         value={draft ?? value.toUpperCase()}
@@ -187,13 +216,12 @@ function ColorInput({ value, set }) {
     </div>
   )
 }
-function Values({ index, value, set }) {
+function Values({ index, value, set, triangle }) {
   const [x, y] = rgb(value)
   if (index === 0)
     return (
       <>
-        <Spectrum value={value} set={set} />
-        <ColorInput value={value} set={set} />
+        <Spectrum value={value} set={set} triangle={triangle} />
       </>
     )
   if (index === 1)
@@ -288,6 +316,8 @@ export default function Inspector({
   recent,
   selection,
   clear,
+  fold,
+  setFold,
 }) {
   const [end, select] = useState(false)
   useEffect(() => select(false), [tool, map])
@@ -299,119 +329,166 @@ export default function Inspector({
     setColor(index > 1 ? gray(rgb(c)[0]) : c, end && gradient)
   }
   return (
-    <aside className="inspector">
+    <>
       <section>
-        <h3 className="mb-4">
-          {tool} {tool === 'Hand' ? 'navigation' : 'settings'}
-        </h3>
-        {['Brush', 'Eraser'].includes(tool) && (
-          <>
-            <Choice
-              choices={['Round', 'Square']}
-              selected={cfg.shape}
-              set={(shape) => update({ shape })}
-            />
-            {tool === 'Brush' && (
-              <label className="flex items-center gap-2 text-xs mt-3">
-                <input
-                  type="checkbox"
-                  checked={!!cfg.gradientBrush}
-                  onChange={(e) => update({ gradientBrush: e.target.checked })}
+        <button
+          className="disclosure"
+          aria-expanded={fold.tools}
+          onClick={() => setFold({ ...fold, tools: !fold.tools })}
+        >
+          <ChevronRight size={15} />
+          <h3>
+            {tool} {tool === 'Hand' ? 'navigation' : 'settings'}
+          </h3>
+          {!fold.tools && ['Brush', 'Eraser'].includes(tool) && (
+            <span className="muted ml-auto text-xs">{cfg.size} px</span>
+          )}
+        </button>
+        {fold.tools && (
+          <div className="mt-3">
+            {['Brush', 'Eraser'].includes(tool) && (
+              <>
+                <Choice
+                  choices={['Round', 'Square']}
+                  selected={cfg.shape}
+                  set={(shape) => update({ shape })}
                 />
-                Gradient brush
-              </label>
+                {tool === 'Brush' && (
+                  <label className="flex items-center gap-2 text-xs mt-3">
+                    <input
+                      type="checkbox"
+                      checked={!!cfg.gradientBrush}
+                      onChange={(e) =>
+                        update({ gradientBrush: e.target.checked })
+                      }
+                    />
+                    Gradient brush
+                  </label>
+                )}
+                <Range
+                  label="Size"
+                  min={1}
+                  max={256}
+                  unit="px"
+                  value={cfg.size}
+                  onChange={(size) => update({ size })}
+                />
+                <Range
+                  label="Hardness"
+                  value={cfg.hardness}
+                  onChange={(hardness) => update({ hardness })}
+                />
+              </>
             )}
-            <Range
-              label="Size"
-              min={1}
-              max={256}
-              unit="px"
-              value={cfg.size}
-              onChange={(size) => update({ size })}
-            />
-            <Range
-              label="Hardness"
-              value={cfg.hardness}
-              onChange={(hardness) => update({ hardness })}
-            />
-          </>
-        )}
-        {tool === 'Eraser' && (
-          <Choice
-            choices={['Restore', 'Transparent']}
-            selected={cfg.erase}
-            set={(erase) => update({ erase })}
-          />
-        )}
-        {tool === 'Fill' && (
-          <>
-            <Range
-              label="Tolerance"
-              max={255}
-              unit=""
-              value={cfg.tolerance}
-              onChange={(tolerance) => update({ tolerance })}
-            />
-            <label className="flex items-center gap-2 my-3">
-              <input
-                type="checkbox"
-                checked={cfg.contiguous}
-                onChange={(e) => update({ contiguous: e.target.checked })}
+            {tool === 'Eraser' && (
+              <Choice
+                choices={['Restore', 'Transparent']}
+                selected={cfg.erase}
+                set={(erase) => update({ erase })}
               />
-              Contiguous pixels
-            </label>
-          </>
-        )}
-        {tool === 'Gradient' && (
-          <Choice
-            choices={['Linear', 'Radial']}
-            selected={cfg.gradient}
-            set={(gradient) => update({ gradient })}
-          />
-        )}
-        {['Brush', 'Eraser', 'Gradient', 'Fill'].includes(tool) && (
-          <Range
-            label="Opacity"
-            value={cfg.opacity}
-            onChange={(opacity) => update({ opacity })}
-          />
-        )}
-        {tool === 'Hand' && (
-          <p>Drag to pan the texture or orbit the model. Scroll to zoom.</p>
-        )}
-        {tool === 'Eyedropper' && (
-          <p>Click either view to sample the active map.</p>
-        )}
-        {tool === 'Marquee' && (
-          <p>
-            Drag to select a rectangle in texture space. Painting stays inside
-            your selection.
-          </p>
-        )}
-        {tool === 'Eraser' && (
-          <p>
-            {cfg.erase === 'Restore'
-              ? 'Reveals the original imported map.'
-              : 'Removes opacity. Only base color controls model cutouts.'}
-          </p>
-        )}
-        {selection && (
-          <Button
-            size="sm"
-            className="mt-3 w-full"
-            variant="secondary"
-            onClick={clear}
-          >
-            Deselect {selection.w} × {selection.h} px
-          </Button>
+            )}
+            {(tool === 'Fill' || tool === 'Magic wand') && (
+              <>
+                <Range
+                  label="Tolerance"
+                  max={255}
+                  unit=""
+                  value={cfg.tolerance}
+                  onChange={(tolerance) => update({ tolerance })}
+                />
+                {tool === 'Magic wand' && (
+                  <>
+                    <Range
+                      label="Feather"
+                      max={64}
+                      unit="px"
+                      value={cfg.feather}
+                      onChange={(feather) => update({ feather })}
+                    />
+                    <p className="mt-3">
+                      Select similar colors on the visible map. Shift adds
+                      areas. Alt subtracts.
+                    </p>
+                  </>
+                )}
+                <label className="flex items-center gap-2 my-3">
+                  <input
+                    type="checkbox"
+                    checked={cfg.contiguous}
+                    onChange={(e) => update({ contiguous: e.target.checked })}
+                  />
+                  Contiguous pixels
+                </label>
+              </>
+            )}
+            {tool === 'Gradient' && (
+              <Choice
+                choices={['Linear', 'Radial']}
+                selected={cfg.gradient}
+                set={(gradient) => update({ gradient })}
+              />
+            )}
+            {['Brush', 'Eraser', 'Gradient', 'Fill'].includes(tool) && (
+              <Range
+                label="Opacity"
+                value={cfg.opacity}
+                onChange={(opacity) => update({ opacity })}
+              />
+            )}
+            {tool === 'Hand' && (
+              <p>Drag to pan the texture or orbit the model. Scroll to zoom.</p>
+            )}
+            {tool === 'Eyedropper' && (
+              <p>
+                Drag in either view to compare the current sample with the
+                previous color.
+              </p>
+            )}
+            {tool === 'Marquee' && (
+              <p>
+                Drag to select a rectangle in texture space. Painting stays
+                inside your selection.
+              </p>
+            )}
+            {tool === 'Eraser' && (
+              <p>
+                {cfg.erase === 'Restore'
+                  ? 'Restores this layer’s starting pixels.'
+                  : 'Removes opacity. Only base color controls model cutouts.'}
+              </p>
+            )}
+            {selection && (
+              <Button
+                size="sm"
+                className="mt-3 w-full"
+                variant="secondary"
+                onClick={clear}
+              >
+                Deselect {selection.w} × {selection.h} px
+              </Button>
+            )}
+          </div>
         )}
       </section>
       <section>
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 colorhead">
           <h3>
             {['Color', 'Normal direction', 'Roughness', 'Metallic'][index]}
           </h3>
-          <div className="flex items-center gap-2">
+          {index === 0 && (
+            <>
+              <ColorInput
+                value={colors[gradient && end ? 1 : 0]}
+                set={choose}
+              />
+              <Icon
+                icon={fold.triangle ? Triangle : Square}
+                label={fold.triangle ? 'Square picker' : 'Triangle picker'}
+                onClick={() => setFold({ ...fold, triangle: !fold.triangle })}
+              />
+            </>
+          )}
+          <div className="flex items-center gap-1">
             <button
               aria-label="Foreground"
               className="smallchip"
@@ -459,6 +536,7 @@ export default function Inspector({
           </>
         )}
         <Values
+          triangle={fold.triangle}
           index={index}
           value={colors[gradient && end ? 1 : 0]}
           set={choose}
@@ -471,18 +549,27 @@ export default function Inspector({
         )}
       </section>
       <section>
-        <div className="flex items-center justify-between mb-3">
+        <button
+          className="disclosure"
+          aria-expanded={fold.palette}
+          onClick={() => setFold({ ...fold, palette: !fold.palette })}
+        >
+          <ChevronRight size={15} />
           <h3>Map palette</h3>
-          <span className="muted text-xs">{bits}-bit index</span>
-        </div>
-        <Swatches colors={palette} onPick={choose} />
-        <div className="flex justify-between mt-3 muted text-xs">
-          Unique colors{' '}
-          <strong className="text-white font-medium">
-            {unique.toLocaleString()}
-          </strong>
-        </div>
+          <span className="muted text-xs ml-auto">{bits}-bit index</span>
+        </button>
+        {fold.palette && (
+          <>
+            <Swatches colors={palette} onPick={choose} />
+            <div className="flex justify-between mt-3 muted text-xs">
+              Unique colors{' '}
+              <strong className="text-white font-medium">
+                {unique.toLocaleString()}
+              </strong>
+            </div>
+          </>
+        )}
       </section>
-    </aside>
+    </>
   )
 }
