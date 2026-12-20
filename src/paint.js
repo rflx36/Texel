@@ -96,6 +96,7 @@ export class Stroke {
     const i = (m.w * y + x) * 4,
       d = m.data,
       b = this.before
+    if (s.focusMask && !s.focusMask[i / 4]) return
     let k = (amount * s.opacity) / 100
     if (s.selection?.mask) k *= s.selection.mask[i / 4] / 255
     if (!k) return
@@ -211,6 +212,7 @@ export class Stroke {
         !inside(this.area, x, y) ||
         !inside(this.cfg.clip, x, y) ||
         (this.cfg.selection?.mask && !this.cfg.selection.mask[i]) ||
+        (this.cfg.focusMask && !this.cfg.focusMask[i]) ||
         !matches(i)
       )
         continue

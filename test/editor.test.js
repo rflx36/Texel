@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
 import {
   assign,
-  setupFaces,
+  setupFaces,setFocusGroups,
   allocate,
   optimize,
   syncUV,
@@ -11,6 +11,7 @@ import {
   faceSize,
 } from '../src/atlas.js'
 import { solid, layer, editLayer, compose } from '../src/layers.js'
+import {boundary,focusRegion,faceAt} from '../src/focus.js'
 import { wand, soften } from '../src/selection.js'
 import {
   encodeSession,
@@ -94,8 +95,8 @@ test('packing preserves shared subregions and shrinks a sparse atlas', () => {
   assert.deepEqual(p.faces[4].points[0], [0, 0])
   assert.deepEqual(p.faces[5].points[0], [2, 2])
   for (const m of p.maps) {
-    assert.equal(m.w, 4)
-    assert.equal(m.layers[0].data[(4 * 2 + 2) * 4], 81)
+    assert.equal(m.w, 8)
+    assert.equal(m.layers[0].data[(8 * 2 + 2) * 4], 81)
   }
 })
 test('row-major placement handles uneven occupied rectangles', () => {
@@ -156,23 +157,23 @@ test('wand tolerance, disconnected regions, add, subtract and feather affect pai
   assert.equal(data[8], 138)
   assert.equal(data[12], 10)
 })
-test('layout preserves canvas, size removes unused columns and a cropped atlas can grow again', () => {
+test('layout preserves canvas and size keeps the 8px minimum', () => {
   const p = scene()
   assign(p.faces[0], { x: 5, y: 3, w: 3, h: 5 })
   assign(p.faces[1], { x: 0, y: 0, w: 2, h: 5 })
   assert.ok(optimize(p))
   assert.equal(p.maps[0].w, 8)
-  assert.ok(optimize(p, true))
-  assert.equal(p.maps[0].w * p.maps[0].h, 25)
+  optimize(p, true)
+  assert.equal(p.maps[0].w * p.maps[0].h, 64)
   allocate(p, p.faces[2], 2, 1)
   assert.equal(p.maps[0].w, 8)
   assert.equal(p.maps[0].h, 8)
 })
-test('three equal squares compact into a strip without resampling', () => {
+test('three equal squares stay within the minimum power of two', () => {
   const p = scene()
   for (let i = 0; i < 3; i++) allocate(p, p.faces[i], 4, 4)
-  assert.ok(optimize(p, true))
-  assert.equal(p.maps[0].w * p.maps[0].h, 48)
+  optimize(p, true)
+  assert.equal(p.maps[0].w * p.maps[0].h, 64)
 })
 test('texel density uses scaled model dimensions without viewport normalization', () => {
   const p = scene(),
@@ -279,4 +280,72 @@ test('session restores selection, layers, shared buffers and both history stacks
   assert.equal(r.data[36], 0)
   swapSnapshot(restored, hist.undo.pop())
   assert.equal(r.layers.length, 1)
+})
+test('3000 occupied pixels repack onto 64 × 64 with original texel values', () => {
+  const p = scene()
+  allocate(p,p.faces[0],65,1)
+  p.faces[0].points=null
+  for (let i = 0; i < 6; i++) allocate(p, p.faces[i], 25, 20)
+  assert.equal(p.maps[0].w,128)
+  const before = p.faces.map((f) => f.points[0])
+  const m = p.maps[0]
+  before.forEach(([x, y], i) => {
+    m.layers[0].data[(x + y * m.w) * 4] = i
+  })
+  optimize(p, true)
+  assert.equal(m.w, 64)
+  assert.equal(m.h, 64)
+  p.faces.forEach((f, i) => {
+    const [x, y] = f.points[0]
+    assert.equal(m.layers[0].data[(x + y * 64) * 4], i)
+  })
+})
+test('a wide strip forces the next square even when total area is small', () => {
+  const p = scene()
+  allocate(p, p.faces[0], 65, 1)
+  optimize(p, true)
+  assert.equal(p.maps[0].w, 128)
+  assert.equal(p.maps[0].h, 128)
+})
+test('focus finds the selected face, edge-connected geometry and FBX object separately',()=>{
+ const p=scene(),m=p.maps[0],g=p.meshes[0].geometry
+ for(const [i,f] of p.faces.entries()){
+  const start=i<2?i:i*10
+  const corners=[[start,0,0],[start+1,0,0],[start+1,1,0],[start,1,0]]
+  f.vertices.forEach((v,k)=>g.attributes.position.setXYZ(v,...corners[k]))
+  assign(f,{x:i,y:0,w:1,h:2})
+ }
+ syncUV(p)
+ const a=faceAt(p,m,{x:0,y:1})
+ assert.equal(a,p.faces[0])
+ const single=focusRegion(p,m,a,'Face')
+ assert.equal(single.selected.size,1)
+ assert.equal(single.mask.reduce((a,b)=>a+b),2)
+ const mesh=focusRegion(p,m,a,'Mesh')
+ assert.equal(mesh.selected.size,2)
+ assert.equal(mesh.mask.reduce((a,b)=>a+b),4)
+ assert.equal(boundary(mesh),'M0 0H2M0 2H2M0 0V2M2 0V2')
+ const all=focusRegion(p,m,a,'Object')
+ assert.equal(all.selected.size,6)
+ setFocusGroups(p,mesh.selected)
+ assert.deepEqual(g.groups.map(a=>[a.count,a.materialIndex]),[[12,0],[24,2]])
+ setFocusGroups(p,null)
+ assert.deepEqual(g.groups.map(a=>[a.count,a.materialIndex]),[[36,0]])
+})
+test('focus follows channel resolution, intersects selections and clips wide brushes, fills and gradients',()=>{
+ const p=scene(),f=p.faces[0]
+ f.points=[[0,0],[4,0],[0,4]]
+ const m={w:16,h:16,index:0}
+ const {mask}=focusRegion(p,m,f,'Face')
+ assert.equal(mask[0],1);assert.equal(mask[6*16+6],0)
+ for(const tool of ['Brush','Fill','Gradient']){
+  m.data=solid(m.w,m.h,0)
+  const stroke=new Stroke(m,{tool,focusMask:mask,selection:{x:1,y:0,w:15,h:16},color:'#ffffff',end:'#ffffff',opacity:100,size:20,shape:'Square',hardness:100,tolerance:0,contiguous:true,gradient:'Linear'})
+  if(tool==='Brush')stroke.dab({x:3,y:3})
+  if(tool==='Fill')stroke.fill({x:1,y:0})
+  if(tool==='Gradient')stroke.gradient({x:1,y:0},{x:10,y:0})
+  assert.equal(m.data[0],0)
+  assert.equal(m.data[4],255)
+  for(let i=0;i<mask.length;i++)if(!mask[i])assert.equal(m.data[i*4],0)
+ }
 })

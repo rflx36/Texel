@@ -43,20 +43,27 @@ export function setupFaces(project) {
   project.faces = faces
   syncUV(project)
 }
+export function setFocusGroups(project, selected) {
+  for (const m of project.meshes) m.geometry.clearGroups()
+  for (const f of project.faces) {
+    const g = f.mesh.geometry,
+      group = g.groups.at(-1)
+    const material = (f.points ? 0 : 1) + (selected && !selected.has(f) ? 2 : 0)
+    if (group?.materialIndex === material) group.count += f.corners.length
+    else g.addGroup(f.start, f.corners.length, material)
+  }
+}
 export function syncUV(project) {
+  project.uvRevision = (project.uvRevision || 0) + 1
+  setFocusGroups(project, null)
   const { w, h } = project.maps[0]
   for (const m of project.meshes) {
-    m.geometry.clearGroups()
     m.geometry.attributes.uv.needsUpdate = true
   }
   let count = 0
   for (const f of project.faces) {
     const g = f.mesh.geometry,
       uv = g.attributes.uv
-    const group = g.groups.at(-1),
-      material = f.points ? 0 : 1
-    if (group?.materialIndex === material) group.count += f.corners.length
-    else g.addGroup(f.start, f.corners.length, material)
     if (f.points) count++
     f.corners.forEach((k, j) => {
       const p = f.points?.[k]
@@ -251,81 +258,77 @@ export function allocate(project, face, width, height, projection) {
   else assign(face, rect)
   return rect
 }
-// Try different row widths and orders. Never rotate pixels or split an
-// overlapping group. The existing layout's tight crop is always a candidate.
-function compact(groups, w, h) {
-  let best
-  function consider(moves) {
-    const width = Math.max(...moves.map(({ to }) => to.x + to.w)),
-      height = Math.max(...moves.map(({ to }) => to.y + to.h))
-    const area = width * height
-    if (
-      !best ||
-      area < best.area ||
-      (area === best.area &&
-        Math.max(width, height) < Math.max(best.width, best.height))
-    )
-      best = { width, height, area, moves }
+// Pack rows at the first available skyline gap. Width is at most 4096,
+// so the running maximum window stays small even on large imported meshes.
+function packSquare(order, side) {
+  const levels = new Uint16Array(side),
+    queue = new Uint16Array(side)
+  const moves = []
+  for (const from of order) {
+    let x = -1,
+      y = side,
+      head = 0,
+      tail = 0
+    for (let i = 0; i < side; i++) {
+      while (head < tail && queue[head] <= i - from.w) head++
+      while (head < tail && levels[queue[tail - 1]] <= levels[i]) tail--
+      queue[tail++] = i
+      if (i >= from.w - 1 && levels[queue[head]] < y) {
+        y = levels[queue[head]]
+        x = i - from.w + 1
+        if (!y) break
+      }
+    }
+    if (x < 0 || y + from.h > side) return null
+    levels.fill(y + from.h, x, x + from.w)
+    moves.push({ from, to: { x, y, w: from.w, h: from.h } })
   }
-  const x = Math.min(...groups.map((r) => r.x)),
-    y = Math.min(...groups.map((r) => r.y))
-  consider(
-    groups.map((from) => ({
-      from,
-      to: { ...from, x: from.x - x, y: from.y - y },
-    })),
-  )
-  const total = groups.reduce((n, r) => n + r.w * r.h, 0)
-  // A longer, narrower canvas can have fewer pixels than a square.
-  const min = Math.max(Math.ceil(total / 4096), ...groups.map((r) => r.w))
-  const max = Math.min(
-    4096,
-    Math.floor(best.area / Math.max(...groups.map((r) => r.h))),
-    groups.reduce((a, r) => a + r.w, 0),
-  )
-  const step = Math.max(1, Math.ceil(((max - min) * groups.length) / 400000))
-  const widths = new Set([Math.ceil(Math.sqrt(total)), min, w, max, best.width])
-  for (let width = min; width <= max; width += step) widths.add(width)
+  return moves
+}
+function compact(groups) {
+  const area = groups.reduce((n, r) => n + r.w * r.h, 0)
   const orders = [
     groups,
     groups.slice().sort((a, b) => b.w - a.w || b.h - a.h),
     groups.slice().sort((a, b) => b.w * b.h - a.w * a.h),
   ]
-  // A shelf search is linear for very large meshes. For small sets try
-  // first-fit gaps below taller neighbors as well.
-  for (const width of widths) {
-    if (width < min || width > max) continue
-    const limit = Math.min(4096, Math.floor(best.area / width))
-    if (width * limit < total) continue
+  const minX = groups.reduce((x, r) => Math.min(x, r.x), Infinity)
+  const minY = groups.reduce((y, r) => Math.min(y, r.y), Infinity)
+  for (let side = 8; side <= 4096; side *= 2) {
+    if (side * side < area || groups.some((r) => r.w > side || r.h > side))
+      continue
     for (const order of orders) {
-      const moves = [],
-        used = []
-      let x = 0,
-        y = 0,
-        row = 0
-      for (const from of order) {
-        let to
-        if (groups.length <= 32) {
-          to = firstFit(used, width, limit, from.w, from.h)
-          if (!to) break
-          used.push(to)
-        } else {
-          if (x + from.w > width) {
-            y += row
-            row = 0
-            x = 0
+      let moves = packSquare(order, side)
+      if (!moves && groups.length <= 128) {
+        const used = []
+        moves = []
+        for (const from of order) {
+          const to = firstFit(used, side, side, from.w, from.h)
+          if (!to) {
+            moves = null
+            break
           }
-          if (y + from.h > limit) break
-          to = { x, y, w: from.w, h: from.h }
-          x += from.w
-          row = Math.max(row, from.h)
+          used.push(to)
+          moves.push({ from, to })
         }
-        moves.push({ from, to })
       }
-      if (moves.length === groups.length) consider(moves)
+      if (moves) return { width: side, height: side, moves }
+    }
+    // Keep an already valid tight layout when another ordering fails to fit.
+    if (
+      groups.every((r) => r.x - minX + r.w <= side && r.y - minY + r.h <= side)
+    ) {
+      return {
+        width: side,
+        height: side,
+        moves: groups.map((from) => ({
+          from,
+          to: { x: from.x - minX, y: from.y - minY },
+        })),
+      }
     }
   }
-  return best
+  throw Error('No square atlas fits within 4096 × 4096.')
 }
 export function optimize(p, shrink = false) {
   const { w, h } = p.maps[0]
@@ -355,7 +358,7 @@ export function optimize(p, shrink = false) {
     height = h,
     moves = []
   if (shrink) {
-    const packed = compact(groups, w, h)
+    const packed = compact(groups)
     ;({ width, height, moves } = packed)
   } else {
     const used = []

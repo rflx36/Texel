@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import {
+  Crosshair,
   ArrowUp,
   ArrowDown,
   Plus,
@@ -31,6 +32,108 @@ function Thumbnail({ layer, map, version }) {
     ctx.putImageData(new ImageData(layer.data, map.w, map.h), 0, 0)
   }, [layer, map, version])
   return <canvas width={map.w} height={map.h} ref={ref} />
+}
+export function FocusPanel({
+  target,
+  picking,
+  scope,
+  setScope,
+  visibility,
+  setVisibility,
+  toggle,
+  retarget,
+  region,
+}) {
+  const on = !!target || picking
+  return (
+    <section className="focuspanel">
+      <button
+        className="focusToggle"
+        aria-pressed={on}
+        aria-label="Focus (F)"
+        onClick={toggle}
+      >
+        <Crosshair size={16} />
+        <span>Focus</span>
+        <kbd>F</kbd>
+      </button>
+      {on && (
+        <>
+          <div className="choice mt-3">
+            {['Face', 'Mesh', 'Object'].map((t) => (
+              <button
+                key={t}
+                aria-pressed={scope === t}
+                onClick={() => setScope(t)}
+                title={
+                  {
+                    Face: 'Single polygon',
+                    Mesh: 'Connected faces',
+                    Object: 'All faces in this FBX mesh object',
+                  }[t]
+                }
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          {picking ? (
+            <p className="mt-2">
+              Click a model face or a mapped texture pixel.
+            </p>
+          ) : (
+            <div className="targetline">
+              <span title={target.mesh.name}>
+                {scope === 'Face'
+                  ? 'Face ' + (target.id + 1)
+                  : scope + ' · ' + region.selected.size + ' faces'}
+              </span>
+              <button onClick={retarget}>Pick again</button>
+            </div>
+          )}
+          <Range label="Others" value={visibility} onChange={setVisibility} />
+        </>
+      )}
+    </section>
+  )
+}
+function LayerName({ item, activate, act }) {
+  const [editing, setEditing] = React.useState(false)
+  if (!editing)
+    return (
+      <button
+        title="Click to rename"
+        aria-label={'Rename ' + item.name}
+        className="truncate flex-1 text-left py-2"
+        onClick={() => {
+          activate(item.id)
+          setEditing(true)
+        }}
+      >
+        {item.name}
+      </button>
+    )
+  return (
+    <input
+      className="field inline-name"
+      aria-label="Rename layer"
+      maxLength={60}
+      autoFocus
+      defaultValue={item.name}
+      onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.target.value = item.name
+          e.target.blur()
+        } else if (e.key === 'Enter') e.target.blur()
+      }}
+      onBlur={(e) => {
+        const name = e.target.value.trim()
+        setEditing(false)
+        if (name && name !== item.name) act('change', item.id, { name })
+      }}
+    />
+  )
 }
 export function LayersPanel({ map, act, activate, version }) {
   const l = map.current,
@@ -67,7 +170,7 @@ export function LayersPanel({ map, act, activate, version }) {
         value={l.opacity}
         onChange={(opacity) => change({ opacity })}
       />
-      <div className="mt-4 mb-3">
+      <div className="layerlist mt-4 mb-3">
         {map.layers
           .slice()
           .reverse()
@@ -79,14 +182,15 @@ export function LayersPanel({ map, act, activate, version }) {
                 onClick={() => act('change', a.id, { visible: !a.visible })}
               />
               <button
-                className="flex items-center gap-2 flex-1 min-w-0"
+                className="shrink-0"
+                aria-label={'Select ' + a.name}
                 aria-pressed={a === l}
                 onClick={() => activate(a.id)}
               >
                 <Thumbnail layer={a} map={map} version={version} />
-                <span className="truncate">{a.name}</span>
-                {a.locked && <Lock size={12} />}
               </button>
+              <LayerName item={a} act={act} activate={activate} />
+              {a.locked && <Lock size={12} />}
             </div>
           ))}
       </div>
@@ -119,22 +223,6 @@ export function LayersPanel({ map, act, activate, version }) {
           />
         ))}
       </div>
-      <h4>Layer name</h4>
-      <input
-        className="field w-full"
-        maxLength={60}
-        aria-label="Layer name"
-        key={l.id + l.name}
-        defaultValue={l.name}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.target.blur()
-        }}
-        onBlur={(e) => {
-          const name = e.target.value.trim() || l.name
-          if (name !== l.name) change({ name })
-          else e.target.value = name
-        }}
-      />
     </section>
   )
 }
@@ -397,8 +485,8 @@ export function UVPanel({
           Optimize size
         </Button>
         <p className="mt-3">
-          Layout keeps the canvas size. Size also trims unused rows and columns.
-          Both keep shared pixels linked.
+          Layout keeps the current size. Optimize size packs into a square
+          starting at 8 × 8 and doubling until the UVs fit.
         </p>
       </section>
     </>

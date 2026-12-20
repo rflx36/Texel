@@ -36,7 +36,8 @@ import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
 import { Stroke, swap, names, rectangle, hex, gray } from './paint'
 import { editLayer } from './layers'
-import { LayersPanel, UVPanel, PatchSize } from './Panels'
+import { faceAt, focusRegion } from './focus'
+import { LayersPanel, UVPanel, PatchSize, FocusPanel } from './Panels'
 import {
   allocate,
   faceSize,
@@ -130,10 +131,12 @@ export default function Editor({ logo, keys, project, close, help }) {
       : temporary
         ? 'Eyedropper'
         : tool
-  const sidebar = useRef()
+  const sidebar = useRef(),
+    layerBar = useRef(),
+    hover = useRef()
   function scrollLayers() {
     requestAnimationFrame(() =>
-      sidebar.current
+      layerBar.current
         ?.querySelector('.layers')
         ?.scrollIntoView({ block: 'start' }),
     )
@@ -176,6 +179,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function channel(i) {
     if (gesture.current) return
+    hover.current = null
     setIndex(i)
     select(null)
   }
@@ -191,9 +195,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   const [face, focus] = useState(project.faces[ui.face] ?? null),
     [setting, setSetting] = useState(ui.setting ?? false),
     [auto, autoSet] = useState(ui.auto ?? false),
-    [fold, setFold] = useState(
-      ui.fold ?? { tools: true, palette: false, triangle: true },
-    ),
+    [fold, setFold] = useState(ui.fold ?? { tools: true, palette: false }),
     [patch, setPatch] = useState(
       ui.patch ?? {
         mode: 'Auto',
@@ -205,6 +207,34 @@ export default function Editor({ logo, keys, project, close, help }) {
       },
     )
   const uv = view === 'UV'
+  const [target, lockTarget] = useState(project.faces[ui.focusId] ?? null),
+    [picking, setPicking] = useState(false),
+    [scope, setScope] = useState(ui.scope ?? 'Face'),
+    [visibility, setVisibility] = useState(ui.visibility ?? 50)
+  const region = React.useMemo(
+    () => focusRegion(project, map, target, scope),
+    [project, map, target, scope, project.uvRevision],
+  )
+  cfg.focusMask = region?.mask
+  function toggleFocus() {
+    if (gesture.current) return
+    if (target || picking) {
+      lockTarget(null)
+      setPicking(false)
+      return
+    }
+    const f = hover.current ? faceAt(project, map, hover.current, face) : face
+    if (f) {
+      focus(f)
+      lockTarget(f)
+    } else setPicking(true)
+    setSetting(false)
+    if (layerBar.current) layerBar.current.scrollTop = 0
+  }
+  function retarget() {
+    lockTarget(null)
+    setPicking(true)
+  }
   const patchProps = { patch, setPatch, face, project }
   const status = useAutosave(
     project,
@@ -223,6 +253,9 @@ export default function Editor({ logo, keys, project, close, help }) {
       fold,
       setting,
       face: face?.id,
+      focusId: target?.id,
+      scope,
+      visibility,
       previous: previous.current,
       dirty: dirty.current,
     },
@@ -234,6 +267,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     return () => clearTimeout(timer.current)
   }, [project])
   function chooseFace(f) {
+    if (target && f) lockTarget(f)
     focus(f)
     setSetting(false)
     select(null)
@@ -244,6 +278,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (marker.current) marker.current.style.display = 'none'
     if (setting) select(null)
     setSetting(false)
+    hover.current = null
     setView(t)
     if (t === 'UV') {
       channel(0)
@@ -459,6 +494,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function events(pick, is3D) {
     function hide() {
+      hover.current = null
       if (pos.current) pos.current.textContent = ''
       if (linked.current) linked.current.style.display = 'none'
       if (marker.current) marker.current.style.display = 'none'
@@ -480,11 +516,36 @@ export default function Editor({ logo, keys, project, close, help }) {
       setSample({ x: e.clientX, y: e.clientY, now: c, before: g.before })
     }
     function down(e) {
-      if (e.button !== 0 || active === 'Hand' || gesture.current) return
+      if (e.button !== 0 || (active === 'Hand' && !picking) || gesture.current)
+        return
       const p = pick(e.clientX, e.clientY)
       if (!p) return
       e.preventDefault()
+      if (picking) {
+        const f = faceAt(project, map, p, face)
+        if (!f) {
+          flash('Choose a face or a mapped pixel')
+          return
+        }
+        lockTarget(f)
+        focus(f)
+        setPicking(false)
+        return
+      }
       if (uv) return uvDown(p, e, is3D)
+      if (
+        region &&
+        (!region.mask[p.y * map.w + p.x] ||
+          (is3D && !region.selected.has(p.face))) &&
+        !(is3D && !p.face?.points)
+      ) {
+        flash('Outside focus · Press F to release')
+        return
+      }
+      if (!region) {
+        const f = faceAt(project, map, p, face)
+        if (f) focus(f)
+      }
       if (active === 'Eyedropper' || (e.altKey && tool !== 'Magic wand')) {
         hide()
         e.target.setPointerCapture(e.pointerId)
@@ -524,7 +585,7 @@ export default function Editor({ logo, keys, project, close, help }) {
         return
       }
       e.target.setPointerCapture(e.pointerId)
-      if (is3D && project.creator) cfg.clip = box(p.face.points)
+      if (is3D && project.creator && !region) cfg.clip = box(p.face.points)
       const stroke = tool === 'Marquee' ? null : new Stroke(map, cfg)
       gesture.current = {
         tool,
@@ -559,7 +620,13 @@ export default function Editor({ logo, keys, project, close, help }) {
       }
       if (pos.current)
         pos.current.textContent = p ? 'X ' + p.x + '   Y ' + p.y : ''
-      if (is3D && !p?.face?.points) p = null
+      if (!g && !region) hover.current = p
+      if (is3D && !p?.face?.points) {
+        if (linked.current) linked.current.style.display = 'none'
+        if (marker.current) marker.current.style.display = 'none'
+        if (!g) return
+        p = null
+      }
       if (is3D && p && active !== 'Hand' && !uv) {
         if (linked.current) {
           const size = ['Brush', 'Eraser'].includes(active) ? cfg.size : 1
@@ -607,8 +674,12 @@ export default function Editor({ logo, keys, project, close, help }) {
                 g.py + ((e.clientY - g.py) * i) / n,
               )
         const last = g.last
-        if (q && (!is3D || q.face?.points)) {
-          if (project.creator && is3D) g.stroke.cfg.clip = box(q.face.points)
+        if (
+          q &&
+          (!is3D ||
+            (q.face?.points && (!region || region.selected.has(q.face))))
+        ) {
+          if (project.creator && is3D && !region) g.stroke.cfg.clip = box(q.face.points)
           if (
             last &&
             (!is3D ||
@@ -692,6 +763,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       }
       if (key === 'escape') {
         if (gesture.current) finish(true)
+        else if (picking) setPicking(false)
         else {
           select(null)
           setSetting(false)
@@ -711,6 +783,8 @@ export default function Editor({ logo, keys, project, close, help }) {
         else return
       } else if (key === ' ') {
         hold(true)
+      } else if (key === 'f') {
+        if (!e.repeat) toggleFocus()
       } else if (key === 'x') swapColors()
       else if (key === 'u') switchView(uv ? 'Split' : 'UV')
       else if (!uv && '1234'.includes(key) && key.length === 1)
@@ -756,12 +830,19 @@ export default function Editor({ logo, keys, project, close, help }) {
     events,
     linked,
     uv,
-    face: uv || dialog === 'face' ? face : null,
-    hint: uv
-      ? 'Click to select a face'
-      : project.creator && !project.assigned
-        ? 'Click a face to start mapping'
-        : null,
+    region,
+    visibility,
+    picking,
+    face: uv || dialog === 'face' ? face : scope==='Face'?target:null,
+    hint: picking
+      ? 'Click a face to focus'
+      : region
+        ? 'Focused · F to release'
+        : uv
+          ? 'Click to select a face'
+          : project.creator && !project.assigned
+            ? 'Click a face to start mapping'
+            : null,
   }
   return (
     <div className="editor">
@@ -888,7 +969,7 @@ export default function Editor({ logo, keys, project, close, help }) {
               <View3D
                 project={project}
                 paint={paint}
-                tool={active}
+                tool={picking ? 'Focus' : active}
                 change={version}
               />
             )}
@@ -896,55 +977,81 @@ export default function Editor({ logo, keys, project, close, help }) {
               <TextureView
                 project={project}
                 paint={paint}
-                tool={active}
+                tool={picking ? 'Focus' : active}
                 change={version}
               />
             )}
           </div>
         </main>
-        <aside ref={sidebar} className="inspector" key={uv ? 'uv' : 'paint'}>
-          {uv ? (
-            <UVPanel
+        <div className="rightbars">
+          <aside
+            aria-label="Tool properties"
+            ref={sidebar}
+            className="inspector"
+            key={uv ? 'uv' : 'paint'}
+          >
+            {uv ? (
+              <UVPanel
+                {...{
+                  project,
+                  face,
+                  choose: chooseFace,
+                  newFace,
+                  reference,
+                  setting,
+                  modify,
+                  pack: show,
+                  ...patchProps,
+                }}
+              />
+            ) : (
+              <>
+                <Inspector
+                  fold={fold}
+                  setFold={setFold}
+                  tool={tool}
+                  map={map}
+                  cfg={cfg}
+                  update={update}
+                  colors={colors[index]}
+                  recent={recent[index]}
+                  setColor={setColor}
+                  swapColors={swapColors}
+                  selection={selection}
+                  clear={() => select(null)}
+                />
+              </>
+            )}
+          </aside>
+          <aside
+            className="inspector layerbar"
+            aria-label="Focus and layers"
+            ref={layerBar}
+          >
+            <FocusPanel
               {...{
-                project,
-                face,
-                choose: chooseFace,
-                newFace,
-                reference,
-                setting,
-                modify,
-                pack: show,
-                ...patchProps,
+                target,
+                picking,
+                scope,
+                setScope,
+                visibility,
+                setVisibility,
+                toggle: toggleFocus,
+                retarget,
+                region,
               }}
             />
-          ) : (
-            <>
-              <Inspector
-                fold={fold}
-                setFold={setFold}
-                tool={tool}
-                map={map}
-                cfg={cfg}
-                update={update}
-                colors={colors[index]}
-                recent={recent[index]}
-                setColor={setColor}
-                swapColors={swapColors}
-                selection={selection}
-                clear={() => select(null)}
-              />
-              <LayersPanel
-                map={map}
-                act={layerAction}
-                activate={(id) => {
-                  map.active = id
-                  redraw((n) => n + 1)
-                }}
-                version={version}
-              />
-            </>
-          )}
-        </aside>
+            <LayersPanel
+              map={map}
+              act={layerAction}
+              activate={(id) => {
+                map.active = id
+                redraw((n) => n + 1)
+              }}
+              version={version}
+            />
+          </aside>
+        </div>
       </div>
       <i ref={marker} className="modelmarker" />
       {sample && (
@@ -1028,7 +1135,7 @@ export default function Editor({ logo, keys, project, close, help }) {
               </DialogTitle>
               <DialogDescription>
                 {dialog === 'shrink'
-                  ? 'Packs regions into a tight rectangle without scaling pixels.'
+                  ? 'Packs UVs into the smallest fitting square found, starting at 8 × 8 and doubling as needed.'
                   : 'Packs regions on the current canvas.'}{' '}
                 Every layer moves with its UVs. Unreferenced pixels may be
                 discarded. You can undo this change.

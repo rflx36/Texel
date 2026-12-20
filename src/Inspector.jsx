@@ -6,8 +6,6 @@ import {
   Minus,
   Check,
   ChevronRight,
-  Triangle,
-  Square,
 } from 'lucide-react'
 import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
@@ -115,38 +113,57 @@ function Swatches({ colors, onPick }) {
     </div>
   )
 }
-function Spectrum({ value, set, triangle }) {
+function Shades({ value, set }) {
+  // Keep the ramp stable while stepping through it. A new color from the
+  // picker, eyedropper or history generates a fresh set of shades.
+  const anchor = useRef({ colors: [] })
+  if (!anchor.current.colors.includes(value)) {
+    const [h, s, v] = hsv(value)
+    const colors = [value]
+    for (let i = 1; i <= 8; i++) {
+      const t = i / 9
+      const dark = fromHSV(
+        (h - 15 * t + 360) % 360,
+        s + (1 - s) * s * t,
+        v * (1 - t),
+      )
+      const light = fromHSV((h + 10 * t) % 360, s * (1 - t), v + (1 - v) * t)
+      if (!colors.includes(dark) && colors.length < 9) colors.unshift(dark)
+      if (!colors.includes(light) && colors.length < 9) colors.push(light)
+      if (colors.length === 9) break
+    }
+    anchor.current = { colors }
+  }
+  return (
+    <>
+      <h4>Shades</h4>
+      <div className="shades">
+        {anchor.current.colors.map((c) => (
+          <button
+            key={c}
+            aria-pressed={c === value}
+            aria-label={'Shade ' + c}
+            title={c.toUpperCase()}
+            style={{ background: c }}
+            onClick={() => set(c)}
+          />
+        ))}
+      </div>
+    </>
+  )
+}
+function Spectrum({ value, set }) {
   const [h, s, v] = hsv(value),
-    saved = useRef(h),
-    ref = useRef(null)
+    saved = useRef(h)
   if (s && v) saved.current = h
   const hue = saved.current
-  useEffect(() => {
-    const canvas = ref.current,
-      ctx = canvas.getContext('2d'),
-      { width: w, height: t } = canvas
-    ctx.clearRect(0, 0, w, t)
-    const pure = rgb(fromHSV(hue, 1, 1))
-    // Each row spans the full saturation range at a fixed value.
-    for (let y = 0; y < t; y++) {
-      const value = 1 - y / t,
-        x = triangle ? ((1 - value) * w) / 2 : 0
-      const gradient = ctx.createLinearGradient(x, 0, w - x, 0)
-      gradient.addColorStop(0, gray(value * 255))
-      gradient.addColorStop(1, hex(pure.map((c) => c * value)))
-      ctx.fillStyle = gradient
-      ctx.fillRect(0, y, w, 1)
-    }
-  }, [hue, triangle])
   function pick(e) {
-    const r = e.currentTarget.getBoundingClientRect(),
-      y = clamp((e.clientY - r.top) / r.height)
-    const x = clamp((e.clientX - r.left) / r.width)
+    const r = e.currentTarget.getBoundingClientRect()
     set(
       fromHSV(
         hue,
-        triangle ? clamp((x - y / 2) / Math.max(0.0001, 1 - y)) : x,
-        1 - y,
+        clamp((e.clientX - r.left) / r.width),
+        1 - clamp((e.clientY - r.top) / r.height),
       ),
     )
   }
@@ -154,6 +171,7 @@ function Spectrum({ value, set, triangle }) {
     <div className="spectrum">
       <div
         className="sv"
+        style={{ backgroundColor: 'hsl(' + hue + ' 100% 50%)' }}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId)
           pick(e)
@@ -162,17 +180,9 @@ function Spectrum({ value, set, triangle }) {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e)
         }}
       >
-        <canvas
-          width="480"
-          height="320"
-          ref={ref}
-          style={{
-            clipPath: triangle ? 'polygon(0 0,100% 0,50% 100%)' : 'none',
-          }}
-        />
         <i
           style={{
-            left: 100 * (triangle ? (1 - v) / 2 + s * v : s) + '%',
+            left: 100 * s + '%',
             top: (1 - v) * 100 + '%',
             backgroundColor: value,
           }}
@@ -216,12 +226,13 @@ function ColorInput({ value, set }) {
     </div>
   )
 }
-function Values({ index, value, set, triangle }) {
+function Values({ index, value, set }) {
   const [x, y] = rgb(value)
   if (index === 0)
     return (
       <>
-        <Spectrum value={value} set={set} triangle={triangle} />
+        <Spectrum value={value} set={set} />
+        <Shades value={value} set={set} />
       </>
     )
   if (index === 1)
@@ -481,11 +492,6 @@ export default function Inspector({
                 value={colors[gradient && end ? 1 : 0]}
                 set={choose}
               />
-              <Icon
-                icon={fold.triangle ? Triangle : Square}
-                label={fold.triangle ? 'Square picker' : 'Triangle picker'}
-                onClick={() => setFold({ ...fold, triangle: !fold.triangle })}
-              />
             </>
           )}
           <div className="flex items-center gap-1">
@@ -536,7 +542,6 @@ export default function Inspector({
           </>
         )}
         <Values
-          triangle={fold.triangle}
           index={index}
           value={colors[gradient && end ? 1 : 0]}
           set={choose}

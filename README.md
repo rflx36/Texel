@@ -13,19 +13,25 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 1. Click a gray face and choose **New face** for a white patch. **Auto** projects the original face and rounds its dimensions to whole pixels. The default treats 4 source units as 1 meter and uses 10 pixels per meter. A 4 × 2 stud face gets 10 × 5 pixels. Pick 16 or 32 px/m, enter another density, or change the conversion. Choose FBX units to use the file’s centimeter scale. **Manual** exposes width and height in pixels. Sizing changes affect new patches. Enable **Auto new face** for one-click allocation with the brush. Paint again to apply the foreground color.
 2. **Set UV** reuses existing pixels. Click one pixel or drag across the desired rectangle. Faces sharing the same region reflect the same paint. This changes the mapping without copying pixels.
 3. **UV** opens the 3D and texture views side by side. Select a face in either view, drag its polygon, drag a corner, edit its pixel bounds or rotate and flip the UVs. Unassign frees the area without clearing its pixels. Return to **Split** to paint.
-4. A model-only atlas allocates from the top left and doubles when another patch won't fit, up to 4096 × 4096. The editor copies existing pixels at their original scale and adjusts UVs. Imported maps keep their dimensions.
-5. **Optimize layout** moves mapped regions on every layer, keeping overlapping references together. Layout preserves the current canvas dimensions. **Optimize size** searches several packing orders and rectangular canvas sizes for the lowest pixel count it finds, including sizes smaller than 8 × 8. It does not resample paint or guarantee a global minimum. A cropped creator atlas returns to square power-of-two sizes when it needs to grow. Packing requires equal map sizes and UVs inside the atlas. Save first if you need unreferenced artwork or padding. Packing may discard it.
+4. A model-only atlas allocates from the top left and doubles when another patch won't fit, up to 4096 × 4096. The editor copies existing pixels at their original scale and adjusts UVs. Imported maps keep their dimensions when new faces are added.
+5. **Optimize layout** moves mapped regions on every layer, keeping overlapping references together. Layout preserves the current canvas dimensions. **Optimize size** tries square power-of-two atlases from 8 × 8 up to 4096 × 4096, packing the regions without resampling paint. For instance, 3,000 occupied pixels fit in 64 × 64 when the patches can be arranged within those bounds. Wider or awkwardly shaped patches may require a larger square. Packing requires equal map sizes and UVs inside the atlas. Save first if you need unreferenced artwork or padding. Packing may discard it.
 6. Use the sun icon to isolate the active map. Right drag orbits, middle drag pans and scrolling zooms. The wireframe button shows mapped polygon edges.
 
 ## Color and layers
 
-With Brush active, hold Alt (Option on Mac) and drag in the texture or over a mapped surface. The top half of the ring shows the current pixel, the bottom half shows the starting foreground, and the label shows the hex code. Release Alt to return to the brush. Sampling uses the visible map before lighting. The final sample joins Recent. Use the triangle or square button next to the hex code to change the picker shape. The vertical rainbow adjusts hue.
+With Brush active, hold Alt (Option on Mac) and drag in the texture or over a mapped surface. The top half of the ring shows the current pixel, the bottom half shows the starting foreground, and the label shows the hex code. Release Alt to return to the brush. Sampling uses the visible map before lighting. The final sample joins Recent. Use the square picker for saturation and brightness and the vertical rainbow for hue. Click a suggested shade to move along the same ramp. Choosing another base color generates a new ramp.
 
-Tool settings and Map palette expand independently. Scroll down for Layers or click the active layer name in the footer.
+The right side has two independent, scrollable panels. Tools or UV controls appear beside Focus and Layers. Click the layer thumbnail to select it or click the name to rename it. Enter or clicking away saves a name. Escape cancels.
 
-Every map has its own layer stack. Select **Layers** to add, rename, duplicate, reorder, lock, hide, merge down or delete. Choose Normal, Multiply, Screen or Overlay and set layer opacity. Both views paint on the selected layer. The eyedropper and magic wand sample the visible composite.
+Every map has its own layer stack. Use **Layers** to add, duplicate, reorder, lock, hide, merge down or delete. Choose Normal, Multiply, Screen or Overlay and set layer opacity. Both views paint on the selected layer. The eyedropper and magic wand sample the visible composite.
 
 **Magic wand** selects similar pixels. Tolerance sets the maximum difference per RGBA channel. Turn off contiguous mode for disconnected matches. Shift-click adds and Alt-click subtracts. Feather softens the mask in pixels and adjusts the existing selection. Switch to a paint tool to use the selection.
+
+## Focus
+
+Hover over a face or mapped texture pixel and press **F**, or use the **Focus** button. If there is no current target, click a face in either view. **Face** targets a single polygon, **Mesh** follows connected faces sharing edges, and **Object** targets the entire imported FBX mesh object. Use **Pick again** to retarget or press **F** again to release focus.
+
+**Others** controls visibility outside focus from 0% to 100% and starts at 50%. The dashed texture outline shows the pixels that can be painted. A marquee or wand selection further limits painting. Overlapping UVs still share texture pixels. The visibility effect and outline are preview-only.
 
 ## Session recovery
 
@@ -47,6 +53,7 @@ Export individual flattened PNGs or all four in a ZIP. Export the static OBJ sep
 | E | Restore pixels from import or erase to transparency |
 | [ and ] | Decrease or increase tip size in pixels |
 | W | Magic wand |
+| F | Toggle focus in either view |
 | U | Toggle UV editor |
 | Ctrl Shift N | Add layer |
 | M | Rectangular selection in texture space |

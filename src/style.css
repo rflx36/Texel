@@ -641,6 +641,10 @@ kbd {
   height: 100%;
   image-rendering: pixelated;
 }
+.sheet > svg {
+  width: 100%;
+  height: 100%;
+}
 .sheet canvas + canvas {
   image-rendering: auto;
 }
@@ -1372,5 +1376,217 @@ input[type='checkbox'] {
   }
   .spectrum {
     max-width: 320px;
+  }
+}
+.rightbars {
+  display: flex;
+  min-height: 0;
+  flex: none;
+}
+.rightbars .inspector {
+  width: clamp(244px, 20.5vw, 298px);
+  max-height: 100%;
+  scrollbar-gutter: auto;
+}
+.rightbars .layerbar {
+  width: clamp(204px, 17vw, 260px);
+  background: #1a1b1f;
+}
+.rightbars .layerbar section {
+  padding-inline: 13px;
+}
+.rightbars .layerbar .rangefield {
+  gap: 6px;
+}
+.rightbars .layerbar .number {
+  width: 52px;
+  flex-shrink: 0;
+}
+.layerbar .rangefield label {
+  width: 48px;
+}
+.layerbar .layerlist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.layerbar .layer {
+  gap: 6px;
+}
+.layerbar .inline-name {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  padding: 4px 5px;
+}
+.layerbar .layer .truncate {
+  font-size: 12px;
+}
+.layerbar .layers {
+  border-bottom: 0;
+}
+.layerbar .layer canvas {
+  width: 30px;
+  height: 29px;
+}
+.spectrum {
+  height: auto;
+  align-items: stretch;
+}
+.spectrum .sv {
+  aspect-ratio: 1;
+  background-image:
+    linear-gradient(transparent, black),
+    linear-gradient(to right, white, transparent);
+  border-radius: 4px;
+}
+.spectrum input.hue {
+  height: auto;
+  align-self: stretch;
+}
+.shades {
+  display: flex;
+  gap: 2px;
+  margin: 8px 0 2px;
+}
+.shades button {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  border-radius: 3px;
+  border: 1px solid #ffffff15;
+}
+.shades button:hover {
+  outline: 1px solid white;
+}
+.shades button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px #101014;
+  outline: 1px solid #fff;
+}
+.focusToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  font-weight: 550;
+  font-size: 13px;
+  width: 100%;
+  border: 1px solid #404248;
+  border-radius: 7px;
+  background: #25262c;
+}
+.focusToggle svg {
+  color: #bfc1cc;
+}
+.focusToggle kbd {
+  margin-left: auto;
+  padding: 1px 6px;
+  font-size: 11px;
+  border-radius: 4px;
+  background: #131419;
+  color: #c3c5cb;
+}
+.focusToggle[aria-pressed='true'] {
+  background: #323c29;
+  color: var(--color-primary);
+  border-color: #b6f76770;
+}
+.focusToggle[aria-pressed='true'] svg,
+.focusToggle:hover svg {
+  color: var(--color-primary);
+}
+.targetline {
+  display: flex;
+  justify-content: space-between;
+  gap: 3px;
+  color: #bcbec8;
+  font-size: 11px;
+  margin-top: 12px;
+}
+.targetline button {
+  color: var(--color-primary);
+}
+.focuspanel .choice button {
+  font-size: 11px;
+  padding: 5px 1px;
+}
+.focusEdge {
+  animation: ants 1s linear infinite;
+}
+@keyframes ants {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focusEdge {
+    animation: none;
+  }
+}
+@media (max-width: 1190px) {
+  .rightbars .inspector section {
+    padding-inline: 11px;
+  }
+  .maps {
+    gap: 2px;
+    padding-inline: 7px;
+  }
+  .maps button {
+    gap: 6px;
+    padding-inline: 7px;
+  }
+  .viewhead {
+    left: 8px;
+    right: 8px;
+  }
+  .scenehint {
+    font-size: 10px;
+  }
+}
+@media (max-width: 1000px) {
+  .rightbars .inspector {
+    width: 232px;
+  }
+  .rightbars .layerbar {
+    width: 186px;
+  }
+  .rightbars .layerbar section {
+    padding-inline: 8px;
+  }
+  .rightbars .layerbar .rangefield {
+    gap: 4px;
+  }
+  .rightbars .inspector .rangefield {
+    gap: 5px;
+  }
+  .rightbars .layerbar .layer {
+    gap: 4px;
+  }
+  .maps .orb {
+    display: none;
+  }
+  .maps button {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+  .autoface {
+    font-size: 11px;
+  }
+}
+@media (max-width: 760px) {
+  .rightbars {
+    grid-column: 1/3;
+    display: grid;
+    grid-template-columns: minmax(224px, 1.2fr) minmax(179px, 1fr);
+    overflow: auto;
+  }
+  .rightbars .inspector {
+    width: 100%;
+    grid-column: auto;
+    display: block;
+    min-height: 0;
+  }
+  .rightbars .spectrum {
+    max-width: 225px;
   }
 }

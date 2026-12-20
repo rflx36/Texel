@@ -18,6 +18,8 @@ import {
 import { Tip } from './components/ui/dialog'
 import { Button } from './components/ui/button'
 import { clamp } from './paint'
+import { setFocusGroups } from './atlas'
+import { boundary } from './focus'
 
 export function Icon({ label, icon: Icon, active, children, ...props }) {
   return (
@@ -133,6 +135,13 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       alphaTest: 0.02,
       side: T.DoubleSide,
     })
+    const ghosts = [project.material, project.clay, plain].map((source) => {
+      const m = source.clone()
+      m.transparent = true
+      m.forceSinglePass = true
+      m.alphaTest = 0
+      return m
+    })
     const ray = new T.Raycaster()
     let frame = 0,
       first = true,
@@ -212,7 +221,10 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         ),
         camera,
       )
-      const hit = ray.intersectObjects(project.meshes, false)[0]
+      const targets = latest.current.paint.region?.selected
+      const hit = ray
+        .intersectObjects(project.meshes, false)
+        .find((h) => !targets || targets.has(h.object.faceLookup[h.faceIndex]))
       if (!hit?.uv) return
       const f = (n) => (n >= 0 && n <= 1 ? n : n - Math.floor(n))
       return {
@@ -222,7 +234,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         face: hit.object.faceLookup[hit.faceIndex],
       }
     }
-    api.current = { render, reset, pick, controls, gridObj, plain, raw }
+    api.current = { render, reset, pick, controls, gridObj, plain, raw, ghosts }
     controls.addEventListener('start', () => {
       manual = true
     })
@@ -245,6 +257,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         (m) => (m.material = [project.material, project.clay]),
       )
       raw.forEach((t) => t.dispose())
+      ghosts.forEach((m) => m.dispose())
       plain.dispose()
       ground.geometry.dispose()
       ground.material.dispose()
@@ -256,6 +269,12 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       api.current = null
     }
   }, [project, preview])
+  useLayoutEffect(() => {
+    const region = paint?.region
+    if (!region) return
+    setFocusGroups(project, region.selected)
+    return () => setFocusGroups(project, null)
+  }, [project, paint?.region])
   useLayoutEffect(() => {
     const v = api.current
     if (!v) return
@@ -274,13 +293,35 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       }
       t.needsUpdate = true
     }
+    const dim = !!paint?.region
+    const [litGhost, clayGhost, flatGhost] = v.ghosts
+    flatGhost.map = v.plain.map
+    for (const m of v.ghosts) {
+      m.opacity = (paint?.visibility ?? 50) / 100
+      m.visible = m.opacity > 0
+    }
     project.meshes.forEach((o) => {
-      o.material = [flat ? v.plain : project.material, project.clay]
-      o.castShadow = !flat
-      o.receiveShadow = !flat
+      o.material = [
+        flat ? v.plain : project.material,
+        project.clay,
+        flat ? flatGhost : litGhost,
+        clayGhost,
+      ]
+      o.castShadow = !flat && !dim
+      o.receiveShadow = !flat && !dim
     })
     v.render()
-  }, [project, preview, tool, grid, flat, paint?.map, change])
+  }, [
+    project,
+    preview,
+    tool,
+    grid,
+    flat,
+    paint?.map,
+    change,
+    paint?.region,
+    paint?.visibility,
+  ])
   useLayoutEffect(() => {
     const f = paint?.face
     if (!f || !api.current) return
@@ -316,7 +357,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       }),
     )
     tint.renderOrder = 99
-    project.model.parent.add(tint)
+    if (paint.uv || !paint.region) project.model.parent.add(tint)
     outline.renderOrder = 100
     outline.name = 'TexelFocus'
     project.model.parent.add(outline)
@@ -330,7 +371,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       outline.material.dispose()
       api.current?.render()
     }
-  }, [paint?.face])
+  }, [paint?.face,paint?.uv,!!paint?.region])
   const events = paint?.events((x, y) => api.current?.pick(x, y), true)
   return (
     <div className={'scene view ' + (preview ? 'demo' : '')}>
@@ -470,6 +511,21 @@ export function TextureView({ project, paint, change, tool }) {
     [view, set] = useState(nav.texture ?? { x: 0, y: 0, z: 1 }),
     [wire, show] = useState(nav.wire ?? false)
   const lines = wire || paint.uv
+  const region = paint.region
+  const outline = React.useMemo(() => region && boundary(region), [region])
+  const alpha = React.useMemo(() => {
+    if (!region) return null
+    const a = document.createElement('canvas')
+    a.width = map.w
+    a.height = map.h
+    const ctx = a.getContext('2d'),
+      image = ctx.createImageData(a.width, a.height)
+    const outside = Math.round(paint.visibility * 2.55)
+    for (let i = 0; i < region.mask.length; i++)
+      image.data[i * 4 + 3] = region.mask[i] ? 255 : outside
+    ctx.putImageData(image, 0, 0)
+    return a
+  }, [region, paint.visibility])
   const fit = Math.max(
       0.001,
       Math.min((area[0] - 56) / map.w, (area[1] - 112) / map.h),
@@ -490,7 +546,13 @@ export function TextureView({ project, paint, change, tool }) {
     const ctx = canvas.current.getContext('2d')
     ctx.clearRect(0, 0, map.w, map.h)
     ctx.drawImage(map.canvas, 0, 0)
-  }, [map, change])
+    if (alpha) {
+      ctx.save()
+      ctx.globalCompositeOperation = 'destination-in'
+      ctx.drawImage(alpha, 0, 0)
+      ctx.restore()
+    }
+  }, [map, change, alpha])
   useLayoutEffect(() => {
     nav.texture = view
     nav.wire = wire
@@ -604,6 +666,31 @@ export function TextureView({ project, paint, change, tool }) {
               className="pixels absolute inset-0"
               style={{ backgroundSize: scale + 'px ' + scale + 'px' }}
             />
+          )}
+          {outline && (
+            <svg
+              className="absolute inset-0 overflow-visible"
+              viewBox={'0 0 ' + map.w + ' ' + map.h}
+              width={width}
+              height={height}
+              fill="none"
+              aria-label="Focused UV pixels"
+            >
+              <path
+                d={outline}
+                stroke="#141418"
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                className="focusEdge"
+                d={outline}
+                stroke="#fff"
+                strokeWidth="1.5"
+                strokeDasharray="5 5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
           )}
           {paint.uv && paint.face?.points && (
             <svg
