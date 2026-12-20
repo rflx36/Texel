@@ -1,0 +1,488 @@
+import React, { useState, useRef, useEffect } from 'react'
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Plus,
+  Minus,
+  Check,
+  ChevronRight,
+} from 'lucide-react'
+import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
+import { Button } from './components/ui/button'
+import { Icon } from './views'
+
+function hsv(c) {
+  let [r, g, b] = rgb(c).map((x) => x / 255),
+    v = Math.max(r, g, b),
+    d = v - Math.min(r, g, b)
+  return [
+    d
+      ? 60 *
+        ((v === r
+          ? (g - b) / d + 6
+          : v === g
+            ? (b - r) / d + 2
+            : (r - g) / d + 4) %
+          6)
+      : 0,
+    v ? d / v : 0,
+    v,
+  ]
+}
+function fromHSV(h, s, v) {
+  return hex(
+    [5, 3, 1].map((n) => {
+      const k = (n + h / 60) % 6
+      return 255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))
+    }),
+  )
+}
+export function Range({
+  label,
+  value,
+  onChange,
+  max = 100,
+  min = 0,
+  unit = '%',
+  step = 1,
+}) {
+  const [draft, set] = useState(null)
+  return (
+    <div className="rangefield">
+      <label>{label}</label>
+      <input
+        aria-label={label + ' slider'}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(+e.target.value)}
+        style={{ '--progress': (100 * (value - min)) / (max - min) + '%' }}
+      />
+      <div className="number">
+        <input
+          aria-label={label}
+          inputMode="numeric"
+          value={draft ?? value}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            const v = e.target.value
+            if (/^-?\d*$/.test(v)) {
+              set(v)
+              if (v && v !== '-') onChange(clamp(+v, min, max))
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.target.blur()
+          }}
+          onBlur={() => set(null)}
+        />
+        {unit}
+      </div>
+    </div>
+  )
+}
+function Choice({ choices, selected, set }) {
+  return (
+    <div className="choice">
+      {choices.map((item) => (
+        <button
+          aria-pressed={selected === item}
+          onClick={() => set(item)}
+          key={item}
+        >
+          {item}
+        </button>
+      ))}
+    </div>
+  )
+}
+function Swatches({ colors, onPick }) {
+  return (
+    <div className="swatches">
+      {colors.map((c) => (
+        <button
+          key={c}
+          style={{ background: c }}
+          aria-label={'Pick ' + c}
+          title={c.toUpperCase()}
+          onClick={() => onPick(c)}
+        />
+      ))}
+    </div>
+  )
+}
+function Spectrum({ value, set }) {
+  const [h, s, v] = hsv(value),
+    saved = useRef(h)
+  if (s && v) saved.current = h
+  const hue = saved.current
+  function pick(e) {
+    const r = e.currentTarget.getBoundingClientRect()
+    set(
+      fromHSV(
+        hue,
+        clamp((e.clientX - r.left) / r.width),
+        1 - clamp((e.clientY - r.top) / r.height),
+      ),
+    )
+  }
+  return (
+    <>
+      <div
+        className="sat"
+        style={{ backgroundColor: 'hsl(' + hue + ' 100% 50%)' }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          pick(e)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) pick(e)
+        }}
+      >
+        <i style={{ left: s * 100 + '%', top: (1 - v) * 100 + '%' }} />
+      </div>
+      <input
+        className="hue"
+        type="range"
+        aria-label="Hue"
+        value={Math.round(hue)}
+        min={0}
+        max={359}
+        onChange={(e) => {
+          saved.current = +e.target.value
+          set(fromHSV(saved.current, s || 1, v || 1))
+        }}
+      />
+    </>
+  )
+}
+function ColorInput({ value, set }) {
+  const [draft, edit] = useState(null)
+  return (
+    <div className="hexinput">
+      <input
+        aria-label="Choose color"
+        type="color"
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+      <input
+        aria-label="Hex color"
+        value={draft ?? value.toUpperCase()}
+        maxLength="7"
+        spellCheck="false"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const a = e.target.value.trim()
+          edit(a)
+          if (/^#?[0-9a-f]{6}$/i.test(a)) set('#' + a.slice(-6).toLowerCase())
+        }}
+        onBlur={() => edit(null)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.target.blur()
+        }}
+      />
+    </div>
+  )
+}
+function Values({ index, value, set }) {
+  const [x, y] = rgb(value)
+  if (index === 0)
+    return (
+      <>
+        <Spectrum value={value} set={set} />
+        <ColorInput value={value} set={set} />
+      </>
+    )
+  if (index === 1)
+    return (
+      <>
+        <div
+          className="normalpick"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            point(e)
+          }}
+          onPointerMove={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) point(e)
+          }}
+        >
+          <i style={{ left: x / 2.55 + '%', top: 100 - y / 2.55 + '%' }} />
+        </div>
+        <Range
+          label="Tilt X"
+          min={-100}
+          value={Math.round((x - 127.5) / 1.275)}
+          onChange={(v) => set(normal(v / 100, (y - 127.5) / 127.5))}
+        />
+        <Range
+          label="Tilt Y"
+          min={-100}
+          value={Math.round((y - 127.5) / 1.275)}
+          onChange={(v) => set(normal((x - 127.5) / 127.5, v / 100))}
+        />
+        <button
+          className="muted text-xs underline"
+          onClick={() => set(defaults[1])}
+        >
+          Flat normal
+        </button>
+      </>
+    )
+  function point(e) {
+    const b = e.currentTarget.getBoundingClientRect()
+    set(
+      normal(
+        (2 * (e.clientX - b.x)) / b.width - 1,
+        1 - (2 * (e.clientY - b.y)) / b.height,
+      ),
+    )
+  }
+  return (
+    <>
+      <div
+        className="graybar"
+        style={{ background: 'linear-gradient(to right,#000,#fff)' }}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          tone(e)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) tone(e)
+        }}
+      >
+        <i style={{ left: x / 2.55 + '%' }} />
+      </div>
+      <div className="flex justify-between muted text-xs">
+        <span>{index === 2 ? 'Polished' : 'Non-metal'}</span>
+        <span>{index === 2 ? 'Matte' : 'Metal'}</span>
+      </div>
+      <Range
+        label="Value"
+        max={255}
+        value={x}
+        unit=""
+        onChange={(v) => set(gray(v))}
+      />
+      <Swatches
+        colors={[0, 36, 73, 109, 146, 182, 219, 255].map(gray)}
+        onPick={set}
+      />
+    </>
+  )
+  function tone(e) {
+    const b = e.currentTarget.getBoundingClientRect()
+    set(gray(clamp((e.clientX - b.x) / b.width) * 255))
+  }
+}
+export default function Inspector({
+  tool,
+  cfg,
+  update,
+  map,
+  colors,
+  setColor,
+  swapColors,
+  recent,
+  selection,
+  clear,
+}) {
+  const [end, select] = useState(false)
+  useEffect(() => select(false), [tool, map])
+  const index = map.index,
+    { unique, palette, bits } = map.stats
+  const gradient =
+    tool === 'Gradient' || (tool === 'Brush' && cfg.gradientBrush)
+  function choose(c) {
+    setColor(index > 1 ? gray(rgb(c)[0]) : c, end && gradient)
+  }
+  return (
+    <aside className="inspector">
+      <section>
+        <h3 className="mb-4">
+          {tool} {tool === 'Hand' ? 'navigation' : 'settings'}
+        </h3>
+        {['Brush', 'Eraser'].includes(tool) && (
+          <>
+            <Choice
+              choices={['Round', 'Square']}
+              selected={cfg.shape}
+              set={(shape) => update({ shape })}
+            />
+            {tool === 'Brush' && (
+              <label className="flex items-center gap-2 text-xs mt-3">
+                <input
+                  type="checkbox"
+                  checked={!!cfg.gradientBrush}
+                  onChange={(e) => update({ gradientBrush: e.target.checked })}
+                />
+                Gradient brush
+              </label>
+            )}
+            <Range
+              label="Size"
+              min={1}
+              max={256}
+              unit="px"
+              value={cfg.size}
+              onChange={(size) => update({ size })}
+            />
+            <Range
+              label="Hardness"
+              value={cfg.hardness}
+              onChange={(hardness) => update({ hardness })}
+            />
+          </>
+        )}
+        {tool === 'Eraser' && (
+          <Choice
+            choices={['Restore', 'Transparent']}
+            selected={cfg.erase}
+            set={(erase) => update({ erase })}
+          />
+        )}
+        {tool === 'Fill' && (
+          <>
+            <Range
+              label="Tolerance"
+              max={255}
+              unit=""
+              value={cfg.tolerance}
+              onChange={(tolerance) => update({ tolerance })}
+            />
+            <label className="flex items-center gap-2 my-3">
+              <input
+                type="checkbox"
+                checked={cfg.contiguous}
+                onChange={(e) => update({ contiguous: e.target.checked })}
+              />
+              Contiguous pixels
+            </label>
+          </>
+        )}
+        {tool === 'Gradient' && (
+          <Choice
+            choices={['Linear', 'Radial']}
+            selected={cfg.gradient}
+            set={(gradient) => update({ gradient })}
+          />
+        )}
+        {['Brush', 'Eraser', 'Gradient', 'Fill'].includes(tool) && (
+          <Range
+            label="Opacity"
+            value={cfg.opacity}
+            onChange={(opacity) => update({ opacity })}
+          />
+        )}
+        {tool === 'Hand' && (
+          <p>Drag to pan the texture or orbit the model. Scroll to zoom.</p>
+        )}
+        {tool === 'Eyedropper' && (
+          <p>Click either view to sample the active map.</p>
+        )}
+        {tool === 'Marquee' && (
+          <p>
+            Drag to select a rectangle in texture space. Painting stays inside
+            your selection.
+          </p>
+        )}
+        {tool === 'Eraser' && (
+          <p>
+            {cfg.erase === 'Restore'
+              ? 'Reveals the original imported map.'
+              : 'Removes opacity. Only base color controls model cutouts.'}
+          </p>
+        )}
+        {selection && (
+          <Button
+            size="sm"
+            className="mt-3 w-full"
+            variant="secondary"
+            onClick={clear}
+          >
+            Deselect {selection.w} × {selection.h} px
+          </Button>
+        )}
+      </section>
+      <section>
+        <div className="flex items-center justify-between mb-3">
+          <h3>
+            {['Color', 'Normal direction', 'Roughness', 'Metallic'][index]}
+          </h3>
+          <div className="flex items-center gap-2">
+            <button
+              aria-label="Foreground"
+              className="smallchip"
+              style={{ background: colors[0] }}
+              onClick={() => select(false)}
+            />
+            <Icon
+              icon={ArrowLeftRight}
+              label="Swap colors (X)"
+              onClick={swapColors}
+            />
+            <button
+              aria-label="Background"
+              className="smallchip"
+              style={{ background: colors[1] }}
+              onClick={() => (gradient ? select(true) : swapColors())}
+            />
+          </div>
+        </div>
+        {gradient && (
+          <>
+            <div
+              className="gradient"
+              style={{
+                background: 'linear-gradient(90deg,' + colors.join(',') + ')',
+              }}
+            />
+            <Choice
+              choices={['Start', 'End']}
+              selected={end ? 'End' : 'Start'}
+              set={(v) => select(v === 'End')}
+            />
+            <p className="mt-2">
+              {tool === 'Brush'
+                ? [
+                    'Blend from center to edge.',
+                    'Blend two normal directions.',
+                    'Blend polished and matte values.',
+                    'Blend metallic values.',
+                  ][index]
+                : 'Drag across the ' +
+                  (selection ? 'selection' : 'map') +
+                  ' to set the gradient.'}
+            </p>
+          </>
+        )}
+        <Values
+          index={index}
+          value={colors[gradient && end ? 1 : 0]}
+          set={choose}
+        />
+        {recent.length > 0 && (
+          <>
+            <h4>Recent</h4>
+            <Swatches colors={recent} onPick={choose} />
+          </>
+        )}
+      </section>
+      <section>
+        <div className="flex items-center justify-between mb-3">
+          <h3>Map palette</h3>
+          <span className="muted text-xs">{bits}-bit index</span>
+        </div>
+        <Swatches colors={palette} onPick={choose} />
+        <div className="flex justify-between mt-3 muted text-xs">
+          Unique colors{' '}
+          <strong className="text-white font-medium">
+            {unique.toLocaleString()}
+          </strong>
+        </div>
+      </section>
+    </aside>
+  )
+}
