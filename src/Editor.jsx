@@ -37,7 +37,8 @@ import { capture, swapSnapshot } from './session'
 import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
 import BrushLibrary from './BrushLibrary'
-import { applyDiffuse } from './diffuse'
+import { prepareDiffuse, prepareUpgrade } from './diffuse'
+import { materialDefaults, shadeLayer } from './bake'
 import { Stroke, swap, names, rectangle, hex, gray } from './paint'
 import { editLayer, neutralColor, resetMap } from './layers'
 import { faceAt, focusRegion } from './focus'
@@ -68,7 +69,7 @@ const tools = [
   ['Hand', Hand, 'H'],
 ]
 const initial = [
-  ['#b6f767', '#434a36'],
+  ['#fb91a9', '#50303b'],
   ['#8080ff', '#d280e1'],
   ['#333333', '#dddddd'],
   ['#ffffff', '#000000'],
@@ -82,6 +83,41 @@ const preset = {
   erase: 'Restore',
   contiguous: true,
   tolerance: 0,
+}
+function BakeProgress({ task }) {
+  const [progress, setProgress] = useState(0)
+  useEffect(() => {
+    let frame
+    function advance() {
+      const start = performance.now()
+      try {
+        let step
+        do {
+          step = task.job.next()
+          if (step.done) return task.complete(step.value)
+        } while (performance.now() - start < 16)
+        setProgress(Math.floor(100 * step.value))
+        frame = requestAnimationFrame(advance)
+      } catch (error) {
+        task.fail(error)
+      }
+    }
+    frame = requestAnimationFrame(advance)
+    return () => cancelAnimationFrame(frame)
+  }, [task])
+  return (
+    <>
+      <DialogTitle>Baking SimpleDiffuse</DialogTitle>
+      <DialogDescription>Calculating form shadows and ambient occlusion.</DialogDescription>
+      <div className="my-4 flex items-center gap-3">
+        <progress className="grow accent-primary" value={progress} max={100} aria-label="Bake progress" />
+        <span className="tabular-nums">{progress}%</span>
+      </div>
+      <div className="flex justify-end">
+        <Button variant="outline" onClick={task.cancel}>Cancel</Button>
+      </div>
+    </>
+  )
 }
 export default function Editor({ logo, keys, project, close, help }) {
   const ui = project.restored?.ui ?? {}
@@ -117,18 +153,24 @@ export default function Editor({ logo, keys, project, close, help }) {
     previous = useRef(ui.previous ?? 'Brush')
   const linked = useRef(),
     marker = useRef()
+  const [draftFill, setDraftFill] = useState(false)
   const map = project.maps[index],
+    editingFill = tool === 'SimpleDiffuse' && !draftFill && map.current.diffuse,
     removing = dialog.remove,
     layout = dialog.layout,
     cfg = {
       ...preset,
       ...configs[tool],
+      ...(editingFill && { scope: editingFill.scope, opacity: map.current.opacity }),
       gradientBrush: tool === 'Brush' && !!configs.gradientMaps?.[index],
-      color: colors[index][0],
+      color: editingFill?.baseColor || colors[index][0],
       end: colors[index][1],
       tool,
       selection,
     }
+  const material = editingFill || {
+    ...materialDefaults, ...configs.SimpleDiffuse?.material, baseColor: cfg.color,
+  }
   const [alt, setAlt] = useState(false),
     [sample, setSample] = useState(null)
   const temporary = alt && tool !== 'Magic wand' && tool !== 'Hand'
@@ -164,11 +206,17 @@ export default function Editor({ logo, keys, project, close, help }) {
     else configure((s) => ({ ...s, [tool]: { ...s[tool], ...data } }))
   }
   function setColor(c, end = false) {
+    if (editingFill && !end) return changeMaterial({ baseColor: c })
     choose((s) =>
       s.map((a, i) => (i === index ? (end ? [a[0], c] : [c, a[1]]) : a)),
     )
   }
   function swapColors() {
+    if (editingFill) {
+      changeMaterial({ baseColor: cfg.end })
+      setColor(cfg.color, true)
+      return
+    }
     choose((s) => s.map((a, i) => (i === index ? [a[1], a[0]] : a)))
   }
   function record(c) {
@@ -182,6 +230,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (gesture.current) return
     if (t === 'SimpleDiffuse') {
       channel(0)
+      setDraftFill(false)
       setPicking(false)
       setFold((s) => ({ ...s, tools: true }))
     }
@@ -311,7 +360,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   // Layout and layer commands replace immutable stack entries. Paint commands
   // store pixel deltas against a layer id and replay in the same history.
-  function edit(fn, type = 'layer', subject = map) {
+  function edit(fn, type = 'layer', subject = map, mergeKey) {
     if (gesture.current) return
     const before = capture(project, subject, type)
     const maps = before.stacks.map((s) => project.maps[s.index])
@@ -336,13 +385,19 @@ export default function Editor({ logo, keys, project, close, help }) {
                 a +
                 (maps[i].layers.some((x) => x.data === l.data)
                   ? 0
-                  : l.data.byteLength * 2),
+                  : l.data.byteLength * 2 + (l.bake?.byteLength || 0)),
               0,
             ),
           0,
         ) +
         (before.points?.length || 0) * 8
-      push({ map: subject, bytes, type, before })
+      const last = hist.current.undo.at(-1)
+      const stamp = Date.now()
+      if (mergeKey && last?.mergeKey === mergeKey && !hist.current.redo.length &&
+          stamp - last.stamp < 700) {
+        last.stamp = stamp
+        dirty.current = true
+      } else push({ map: subject, bytes, type, before, mergeKey, stamp })
       apply()
       return true
     } catch (e) {
@@ -352,6 +407,48 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function layerAction(action, id, changes) {
     edit(() => editLayer(map, action, id, changes))
+  }
+  function changeMaterial(changes) {
+    if (!editingFill) {
+      if ('baseColor' in changes) return setColor(changes.baseColor)
+      return update({ material: { ...material, ...changes } })
+    }
+    const current = map.current
+    if (current.locked) return flash('Unlock the layer to edit SimpleDiffuse')
+    if (Object.keys(changes).every((k) => material[k] === changes[k])) return
+    edit(() => {
+      const next = shadeLayer(current, { ...material, ...changes })
+      map.layers = map.layers.map((l) => l === current ? next : l)
+    }, 'layer', map, current.id + '/' + Object.keys(changes).join(','))
+  }
+  function runBake(job, apply) {
+    if (gesture.current) return
+    const cancel = () => show('')
+    show({
+      job, cancel,
+      complete(value) {
+        cancel()
+        apply(value)
+      },
+      fail(error) {
+        cancel()
+        flash(error.message)
+      },
+    })
+  }
+  function enableShading() {
+    const current = map.current
+    if (current.locked) return flash('Unlock the layer to enable shading')
+    runBake(prepareUpgrade(project, current), (next) => {
+      if (edit(() => {
+        map.layers = map.layers.map((l) => l === current ? next : l)
+      })) setDraftFill(false)
+    })
+  }
+  function startFill(scope) {
+    choose((s) => s.map((pair, i) => i ? pair : [cfg.color, pair[1]]))
+    update({ material, scope, opacity: cfg.opacity })
+    setDraftFill(true)
   }
   function chooseTip(tip) {
     show('')
@@ -369,14 +466,15 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function diffuse(f) {
     const scope = cfg.scope || 'Model'
-    let count
-    if (edit(() => {
-      count = applyDiffuse(project, scope, f, patch, cfg.color, cfg.opacity)
-    }, 'atlas')) {
+    const job = prepareDiffuse(project, scope, f, patch, cfg.color, cfg.opacity, material)
+    runBake(job, (commitFill) => {
+      let count
+      if (!edit(() => { count = commitFill() }, 'atlas')) return
+      setDraftFill(false)
       if (f) focus(f)
       record(cfg.color)
       flash('SimpleDiffuse · ' + count + (count === 1 ? ' face' : ' faces'))
-    }
+    })
   }
   function askRemove(subject) {
     if (!gesture.current) show({ remove: subject })
@@ -494,6 +592,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (gesture.current) return
     const p = hist.current[redo ? 'redo' : 'undo'].pop()
     if (!p) return
+    setDraftFill(false)
     if (p.before) {
       swapSnapshot(project, p)
       if (p.type === 'reset' && p.map === map) select(null)
@@ -1079,6 +1178,11 @@ export default function Editor({ logo, keys, project, close, help }) {
             ) : (
               <>
                 <Inspector
+                  material={material}
+                  changeMaterial={changeMaterial}
+                  editingFill={!!editingFill}
+                  enableShading={enableShading}
+                  startFill={startFill}
                   openBrushes={() => show('brushes')}
                   diffuse={diffuse}
                   face={face}
@@ -1088,7 +1192,7 @@ export default function Editor({ logo, keys, project, close, help }) {
                   map={map}
                   cfg={cfg}
                   update={update}
-                  colors={colors[index]}
+                  colors={editingFill ? [cfg.color, cfg.end] : colors[index]}
                   recent={recent[index]}
                   setColor={setColor}
                   swapColors={swapColors}
@@ -1131,6 +1235,7 @@ export default function Editor({ logo, keys, project, close, help }) {
               act={layerAction}
               activate={(id) => {
                 map.active = id
+                setDraftFill(false)
                 redraw((n) => n + 1)
               }}
               version={version}
@@ -1223,7 +1328,9 @@ export default function Editor({ logo, keys, project, close, help }) {
       )}
       <Dialog open={!!dialog} onOpenChange={(v) => !v && show('')}>
         <DialogContent>
-          {dialog === 'brushes' ? (
+          {dialog.job ? (
+            <BakeProgress task={dialog} />
+          ) : dialog === 'brushes' ? (
             <BrushLibrary active={cfg.tip} choose={chooseTip} diffuse={() => {
               show('')
               changeTool('SimpleDiffuse')

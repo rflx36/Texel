@@ -5,11 +5,11 @@ import { twMerge } from 'tailwind-merge'
 import { clsx } from 'clsx'
 export const cn = (...values) => twMerge(clsx(values))
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-lime-300 disabled:pointer-events-none disabled:opacity-40 [&_svg]:shrink-0',
+  'inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-rose-300 disabled:pointer-events-none disabled:opacity-40 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-[#14200a] hover:bg-[#ceff83]',
+        default: 'bg-primary text-[#30111e] hover:bg-[#ffb0c1]',
         outline: 'border border-line bg-panel hover:bg-hover',
         ghost: 'hover:bg-hover text-muted hover:text-white',
         secondary: 'bg-hover hover:bg-zinc-700',

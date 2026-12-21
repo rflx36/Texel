@@ -209,6 +209,7 @@ export function rebuild(project, w, h, moves) {
       ...l,
       data: copy(l.data, !i),
       original: copy(l.original, !i),
+      ...(l.bake && { bake: copy(l.bake, false) }),
     }))
   })
   project.maps.forEach((m, i) => Object.assign(m, { w, h, layers: resized[i] }))

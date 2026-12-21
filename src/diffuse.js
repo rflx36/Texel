@@ -2,10 +2,30 @@ import { assign, faceSize, remap, rebuild } from './atlas.js'
 import { coverage, place } from './packing.js'
 import { targetFaces } from './focus.js'
 import { layer } from './layers.js'
-import { rgb } from './paint.js'
+import { rgb, hex } from './paint.js'
+import { bakeSurface, materialDefaults, shadeLayer } from './bake.js'
 
 function groups(faces, w, h) {
   return faces.some((f) => f.points) ? coverage(faces, w, h).groups : []
+}
+
+// Older files store only the flat pixels and their restore mask. Keep
+// those files unchanged until the user explicitly enables shading.
+export function* prepareUpgrade(project, current) {
+  const { w, h } = project.maps[0]
+  const faces = project.faces.filter((f) => f.points)
+  const index = current.original.findIndex((v, i) => i % 4 === 3 && v)
+  if (index < 0 || !faces.length) throw Error('No mapped fill to shade.')
+  coverage(faces, w, h)
+  const bake = yield* bakeSurface(project, faces, new Map(), w, h)
+  return shadeLayer(
+    { ...current, bake },
+    {
+      ...materialDefaults,
+      scope: current.name.split(' · ')[1],
+      baseColor: hex(current.original.subarray(index - 3, index)),
+    },
+  )
 }
 
 function freshPatch(project, face, settings) {
@@ -29,7 +49,15 @@ function freshPatch(project, face, settings) {
 
 // Stage all placements and pixels before publishing a single history entry.
 // Existing mapped faces stay in place unless painting would affect another target.
-export function applyDiffuse(project, scope, face, settings, color, opacity) {
+export function* prepareDiffuse(
+  project,
+  scope,
+  face,
+  settings,
+  color,
+  opacity,
+  parameters = {},
+) {
   const base = project.maps[0]
   if (scope !== 'Model' && !face) throw Error('Pick a face on the model first.')
   const selected =
@@ -117,21 +145,44 @@ export function applyDiffuse(project, scope, face, settings, color, opacity) {
         offset + run.w,
       )
     }
-  const fill = layer('SimpleDiffuse · ' + scope, data, data.slice())
-  fill.opacity = opacity
-  if (width !== w || height !== h || copies.length) {
-    if (project.maps.some((m) => m.w !== w || m.h !== h))
-      throw Error(
-        'Match map sizes in UV before expanding or separating shared UVs.',
-      )
-    const runs = Array.from({ length: h }, (_, y) => ({ x: 0, y, w }))
-    rebuild(project, width, height, [
-      { from: { x: 0, y: 0, runs }, to: { x: 0, y: 0 } },
-      ...moves.filter((m) => !m.from.points),
-    ])
+  const mask = layer('SimpleDiffuse · ' + scope, data, data)
+  mask.opacity = opacity
+  mask.bake = yield* bakeSurface(project, targets, newPoints, width, height)
+  const fill = shadeLayer(mask, {
+    ...materialDefaults,
+    ...parameters,
+    scope,
+    baseColor: color,
+  })
+  // Commit only after all samples have been baked, so cancelling is safe.
+  return () => {
+    if (width !== w || height !== h || copies.length) {
+      if (project.maps.some((m) => m.w !== w || m.h !== h))
+        throw Error(
+          'Match map sizes in UV before expanding or separating shared UVs.',
+        )
+      const runs = Array.from({ length: h }, (_, y) => ({ x: 0, y, w }))
+      rebuild(project, width, height, [
+        { from: { x: 0, y: 0, runs }, to: { x: 0, y: 0 } },
+        ...moves.filter((m) => !m.from.points),
+      ])
+    }
+    for (const [f, points] of newPoints) f.points = points
+    base.layers = [...base.layers, fill]
+    base.active = fill.id
+    return targets.length
   }
-  for (const [f, points] of newPoints) f.points = points
-  base.layers = [...base.layers, fill]
-  base.active = fill.id
-  return targets.length
+}
+
+function finish(job) {
+  let step
+  do step = job.next()
+  while (!step.done)
+  return step.value
+}
+export function applyDiffuse(...args) {
+  return finish(prepareDiffuse(...args))()
+}
+export function upgradeDiffuse(...args) {
+  return finish(prepareUpgrade(...args))
 }

@@ -3,6 +3,7 @@ import { FBXLoader } from 'virtual:polygon-fbx'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { setupFaces, syncUV } from './atlas'
 import { installStack, layer, neutralColor } from './layers'
+import { validMaterial } from './bake'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 import { suffix, names, stats } from './paint'
 import fbx from './sample/Rattlejaw.fbx?url'
@@ -209,7 +210,8 @@ export function saveProject(p) {
       const { name, opacity, visible, locked, blend, data, original } = l
       files[i + '-' + j + '-data'] = new Uint8Array(data.buffer)
       files[i + '-' + j + '-original'] = new Uint8Array(original.buffer)
-      return { name, opacity, visible, locked, blend }
+      if (l.bake) files[i + '-' + j + '-bake'] = new Uint8Array(l.bake.buffer, l.bake.byteOffset, l.bake.byteLength)
+      return { name, opacity, visible, locked, blend, diffuse: l.diffuse }
     }),
   }))
   files['project.json'] = strToU8(
@@ -256,7 +258,7 @@ export async function readProject(file) {
     if (!valid(w) || !valid(h) || !layers.length || !layers[active]) fail()
     m.w = w
     m.h = h
-    m.layers = layers.map(({ name, opacity, visible, locked, blend }, j) => {
+    m.layers = layers.map(({ name, opacity, visible, locked, blend, diffuse }, j) => {
       const get = (k) => {
         const a = files[i + '-' + j + '-' + k]
         if (a?.length !== w * h * 4) fail()
@@ -268,8 +270,10 @@ export async function readProject(file) {
         typeof blend !== 'string'
       )
         fail()
+      if (diffuse && (i !== 0 || !validMaterial(diffuse))) fail()
       return {
         ...layer(name, get('data'), get('original')),
+        ...(diffuse && { diffuse, bake: get('bake') }),
         opacity,
         visible: !!visible,
         locked: !!locked,

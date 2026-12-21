@@ -23,6 +23,15 @@ Press **D** or click **SimpleDiffuse** above Layers. Pick the foreground color, 
 
 Each application adds a separate Base Color layer. Missing UVs use the current automatic density or manual size. When a target shares pixels with other faces, Texel copies the shared area across all maps and layers to isolate the target. The atlas can grow up to 4096 × 4096. Match map sizes first if growth or separation is required. Undo reverses the fill, UV edits and resizing together.
 
+After application, **Editing layer** means the controls update that layer directly. Select a SimpleDiffuse layer and press **D** to revisit it. Click **New fill** to start a separate layer. On a flat layer from an older version with its original SimpleDiffuse name, use **Enable shading on this layer** to convert it. Undo restores the flat version.
+
+- **Seed** picks a repeatable pattern of broad color variation across the surface. Use the dice button for another pattern. **Variation** sets the amount. At zero the seed has no effect.
+- **Diffuse** includes **Base Color**, a multiplying **Shadow** tint, **Shadow Power** for strength and **Shadow Spread** for coverage. A fixed upper light and the mesh normals determine the form shadows.
+- **AO Color**, **AO** and **AO Spread** tint, strengthen and widen soft contact shadows. Texel samples nearby geometry, including faces outside the current fill. An open surface may have no occlusion. Set AO, Shadow Power and Variation to zero for a flat fill.
+- Use **Isolate active map** to see the baked colors without preview lighting. Changes affect the Base Color PNG. Save a .texel project to keep editable parameters. Overpaint is retained where pixels differ from the generated colors. Shared UVs within one target blend their lighting into the same pixels.
+
+Texel uses its own mesh bake and color formulas inspired by [N-hance’s SimpleDiffuse description](https://nhanceschool.gumroad.com/l/SimpleDiffuse) and [hand-painted texture workflow](https://nhancestudio.com/articles/hand-painted-texture-workflow). It runs locally without an SBSAR file.
+
 Press **B** and open the preset button above Round and Square. The library previews marks from the same brush engine used in both views. Choose **Basic Hard** or **Basic Soft**, try **Dirt**, **Mold** or **Grunge** in Surface, or follow a path with **Dynamic Stroke** or **Stitch**. Under Particles, **Leaks**, **Rain** and **Fracture** generate trails in texture coordinates. Their direction follows the texture on each UV island. Adjust size, hardness and opacity in Brush settings. Texel remembers those controls separately for each tip in the local session.
 
 ## Color and layers

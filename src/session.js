@@ -56,6 +56,7 @@ export function encodeSession(project, history, ui) {
           ...l,
           data: pixels(l.data),
           original: pixels(l.original),
+          ...(l.bake && { bake: pixels(l.bake) }),
         })),
       })),
       points: points?.map((p) => {
@@ -128,6 +129,7 @@ export async function decodeSession(bytes, openProject) {
           id: id(l.id),
           data: pixels(l.data),
           original: pixels(l.original),
+          ...(l.bake && { bake: pixels(l.bake) }),
         })),
       })),
       points: points?.map((i) => (i === null ? null : state.shapes[i])),

@@ -1,7 +1,7 @@
 // The renderer samples any texel touched by a UV triangle, including thin
 // slivers that miss its center. Intersect each triangle with one row at a
 // time and retain horizontal runs instead of reserving its whole rectangle.
-function triangleRows(rows, owner, a, b, c, width, height) {
+export function triangleRows(emit, a, b, c, width, height) {
   if (a[1] > b[1]) [a, b] = [b, a]
   if (b[1] > c[1]) [b, c] = [c, b]
   if (a[1] > b[1]) [a, b] = [b, a]
@@ -26,7 +26,7 @@ function triangleRows(rows, owner, a, b, c, width, height) {
       left + 1,
       Math.ceil(Math.max(top, bottom, middle, x0, x1)),
     )
-    rows[y].push({ left, right, owner })
+    emit(y, left, right)
   }
 }
 
@@ -51,8 +51,7 @@ export function coverage(faces, width, height) {
       throw Error('Move tiled UVs inside the atlas first.')
     for (let j = 0; j < corners.length; j += 3) {
       triangleRows(
-        rows,
-        i,
+        (y, left, right) => rows[y].push({ left, right, owner: i }),
         points[corners[j]],
         points[corners[j + 1]],
         points[corners[j + 2]],

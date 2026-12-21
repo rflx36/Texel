@@ -1,10 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
-import { applyDiffuse } from '../src/diffuse.js'
-import { setupFaces, assign, syncUV } from '../src/atlas.js'
+import { applyDiffuse, upgradeDiffuse, prepareDiffuse } from '../src/diffuse.js'
+import { shadeLayer, validMaterial } from '../src/bake.js'
+import { setupFaces, assign, syncUV, optimize } from '../src/atlas.js'
 import { layer, solid } from '../src/layers.js'
-import { capture, swapSnapshot } from '../src/session.js'
+import {
+  capture,
+  swapSnapshot,
+  encodeSession,
+  decodeSession,
+} from '../src/session.js'
 import { tips } from '../src/brushes.js'
 import { Stroke, swap } from '../src/paint.js'
 
@@ -40,6 +46,14 @@ function scene() {
   return p
 }
 const settings = { mode: 'Manual', w: 4, h: 4 }
+test('cancelling a bake leaves the UVs, texture sizes and layer stacks intact', () => {
+  const p = scene()
+  const task = prepareDiffuse(p, 'Model', null, { ...settings, w: 8 }, '#ef3678', 85)
+  assert.equal(task.next().value, 1 / 3)
+  task.return()
+  assert.ok(p.faces.every(f => !f.points))
+  assert.ok(p.maps.every(m => m.w === 8 && m.h === 8 && m.layers.length === 1))
+})
 test('SimpleDiffuse on an empty model assigns unique patches at density, expands all maps and undoes as one edit', () => {
   const p = scene(),
     m = p.maps[0]
@@ -69,7 +83,9 @@ test('SimpleDiffuse on an empty model assigns unique patches at density, expands
   const fill = m.layers[1]
   assert.equal(fill.id, m.active)
   assert.equal(fill.opacity, 68)
-  assert.deepEqual([...fill.data.slice(0, 4)], [50, 123, 1, 255])
+  assert.equal(fill.diffuse.baseColor, '#327b01')
+  assert.equal(fill.data[3], 255)
+  assert.equal(fill.bake.length, 16 * 16 * 4)
   assert.equal(fill.data.filter((v, i) => i % 4 === 3 && v === 255).length, 75)
   swapSnapshot(p, item)
   assert.equal(p.assigned, 0)
@@ -213,4 +229,104 @@ test('spacing follows drag distance for stitch and particle brushes', () => {
     const tip = tips.find((t) => t.name === name)
     assert.deepEqual(draw(tip)[0], draw(tip, {}, true)[0], name)
   }
+})
+
+test('shadow tint, power, spread and seed can be changed without rebaking or overwriting hand paint', () => {
+  const p = scene()
+  applyDiffuse(p, 'Model', null, settings, '#c89664', 100)
+  const fill = p.maps[0].layers.at(-1)
+  assert.ok(validMaterial(fill.diffuse))
+  assert.ok(!validMaterial({ ...fill.diffuse, shadow: 'oops' }))
+  const flat = { ...fill.diffuse, variation: 0, ao: 0, shadowPower: 0 }
+  const solid = shadeLayer(fill, flat)
+  assert.deepEqual([...solid.data.slice(0, 4)], [200, 150, 100, 255])
+  const shadow = shadeLayer(fill, {
+    ...flat,
+    shadow: '#ff0000',
+    shadowPower: 100,
+  })
+  assert.equal(shadow.data[0], 200)
+  assert.ok(shadow.data[1] < 150)
+  assert.notEqual(
+    shadow.data[1],
+    shadeLayer(shadow, { ...shadow.diffuse, shadowSpread: 80 }).data[1],
+  )
+  const varied = shadeLayer(fill, { ...fill.diffuse, seed: 974 })
+  assert.notDeepEqual(varied.data, fill.data)
+  assert.deepEqual(shadeLayer(varied, fill.diffuse).data, fill.data)
+  assert.equal(varied.bake, fill.bake)
+  varied.data.set([3, 4, 5, 255])
+  const edited = shadeLayer(varied, { ...flat, baseColor: '#112233' })
+  assert.deepEqual(
+    [...edited.data.slice(0, 8)],
+    [3, 4, 5, 255, 17, 34, 51, 255],
+  )
+  assert.deepEqual([...edited.original.slice(0, 4)], [17, 34, 51, 255])
+})
+
+test('an unmapped surface above the target produces real local AO, an open plane does not', () => {
+  function fill(occluded) {
+    const p = scene()
+    if (occluded) {
+      const pos = p.meshes[0].geometry.attributes.position
+      for (let i = 6; i < 12; i++)
+        pos.setXYZ(i, pos.getX(i) - 1, pos.getY(i), 0.07)
+    }
+    applyDiffuse(p, 'Face', p.faces[0], settings, '#ffffff', 100, {
+      variation: 0,
+      shadowPower: 0,
+      ao: 100,
+      aoColor: '#000000',
+    })
+    return p.maps[0].layers.at(-1)
+  }
+  const open = fill(false),
+    blocked = fill(true)
+  const center = (8 + 1) * 4
+  assert.equal(open.data[center], 255)
+  assert.ok(blocked.data[center] < 160)
+  assert.equal(
+    shadeLayer(blocked, { ...blocked.diffuse, ao: 0 }).data[center],
+    255,
+  )
+  assert.notDeepEqual(
+    blocked.data,
+    shadeLayer(blocked, { ...blocked.diffuse, aoSpread: 90 }).data,
+  )
+})
+
+test('editable shading survives packing, session recovery and history', async () => {
+  const p = scene()
+  p.buffer = new ArrayBuffer(8)
+  const m = p.maps[0]
+  assign(p.faces[0], { x: 4, y: 4, w: 4, h: 4 })
+  applyDiffuse(p, 'Face', p.faces[0], settings, '#8855ee', 85)
+  const original = m.layers.at(-1)
+  const item = { type: 'atlas', map: m, before: capture(p, m, 'atlas') }
+  assert.ok(optimize(p))
+  const packed = m.layers.at(-1)
+  assert.deepEqual(packed.bake.slice(0, 4), original.bake.slice(144, 148))
+  assert.deepEqual(shadeLayer(packed, packed.diffuse).data, packed.data)
+  const q = await decodeSession(
+    encodeSession(p, { undo: [item], redo: [] }, {}),
+    scene,
+  )
+  assert.deepEqual(q.maps[0].layers.at(-1).bake, packed.bake)
+  swapSnapshot(q, q.restored.history.undo[0])
+  const restored = q.maps[0].layers.at(-1)
+  assert.deepEqual(restored.bake, original.bake)
+  assert.deepEqual(restored.diffuse, original.diffuse)
+})
+
+test('legacy flat fills can opt into shading without losing their target or base color', () => {
+  const p = scene()
+  assign(p.faces[0], { x: 0, y: 0, w: 4, h: 4 })
+  const data = new Uint8ClampedArray(8 * 8 * 4)
+  data.set([116, 170, 223, 255])
+  const old = layer('SimpleDiffuse · Face', data, data.slice())
+  const next = upgradeDiffuse(p, old)
+  assert.equal(next.diffuse.baseColor, '#74aadf')
+  assert.equal(next.diffuse.scope, 'Face')
+  assert.ok(next.data.slice(4).every((v) => !v))
+  assert.equal(old.bake, undefined)
 })

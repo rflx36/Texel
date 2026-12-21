@@ -165,6 +165,8 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
         )
       })
     const color = () => el('[aria-label="Hex color"]').value
+    const foreground = color().toLowerCase()
+    assert.equal(foreground, '#fb91a9')
     await key('keydown')
     assert.match(surface.style.cursor, /url\(/)
     assert.equal(
@@ -173,7 +175,7 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
     )
     await mouse('pointerdown', 20)
     assert.equal(color(), '#FF0000')
-    assert.equal(el('.sample-ring').style.getPropertyValue('--old'), '#b6f767')
+    assert.equal(el('.sample-ring').style.getPropertyValue('--old'), foreground)
     await mouse('pointermove', 85)
     assert.equal(color(), '#0000FF')
     assert.equal(el('.sample-ring output').textContent, '#0000FF')

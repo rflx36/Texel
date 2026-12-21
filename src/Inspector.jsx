@@ -6,6 +6,7 @@ import {
   Minus,
   Check,
   ChevronRight,
+  Dices,
 } from 'lucide-react'
 import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
@@ -204,12 +205,12 @@ function Spectrum({ value, set }) {
     </div>
   )
 }
-function ColorInput({ value, set }) {
+function ColorInput({ value, set, label = 'Hex color' }) {
   const [draft, edit] = useState(null)
   return (
     <div className="hexinput">
       <input
-        aria-label="Hex color"
+        aria-label={label}
         value={draft ?? value.toUpperCase()}
         maxLength="7"
         spellCheck="false"
@@ -317,7 +318,72 @@ function Values({ index, value, set }) {
     set(gray(clamp((e.clientX - b.x) / b.width) * 255))
   }
 }
+function DiffuseControls({ material, change, editing, startFill, apply, cfg, face }) {
+  const scope = cfg.scope || 'Model'
+  const color = (label, key) => (
+    <div className="material-color">
+      <span>{label}</span>
+      <ColorInput label={label + ' hex'} value={material[key]}
+        set={(value) => change({ [key]: value })} />
+      <input type="color" aria-label={label + ' tint'} value={material[key]}
+        onChange={(e) => change({ [key]: e.target.value })} />
+    </div>
+  )
+  const slider = (label, key) => (
+    <Range label={label} value={material[key]} onChange={(v) => change({ [key]: v })} />
+  )
+  return (
+    <div className="material-controls">
+      <Choice choices={['Model', 'Mesh', 'Face']} selected={scope}
+        set={(value) => { if (value !== scope) startFill(value) }} />
+      {editing ? (
+        <div className="material-active">
+          <span>Editing layer</span>
+          <Button size="sm" variant="outline" onClick={() => startFill(scope)}>
+            <Plus size={14} /> New fill
+          </Button>
+        </div>
+      ) : (
+        <>
+          <Button className="w-full mt-3" size="sm" disabled={scope !== 'Model' && !face}
+            onClick={() => apply(face)}>
+            <i className="diffuse-swatch" style={{background:material.baseColor}} />
+            {scope === 'Mesh' ? 'Apply to selected mesh' :
+              scope === 'Face' ? (face ? 'Apply to face '+(face.id+1) : 'Pick a face') :
+                'Apply to model'}
+          </Button>
+          {scope !== 'Model' && <p className="mt-2">Click a {scope === 'Mesh' ? 'connected mesh' : 'face'} to apply.</p>}
+        </>
+      )}
+      <div className="material-seed">
+        <label htmlFor="material-seed">Seed</label>
+        <input id="material-seed" className="field" type="number" min="0" max="999999"
+          value={material.seed} onFocus={(e) => e.target.select()}
+          onChange={(e) => change({seed: clamp(Math.round(Number(e.target.value)), 0, 999999)})} />
+        <Button size="tiny" variant="outline" aria-label="Randomize seed" title="Randomize seed"
+          onClick={() => change({seed: Math.floor(Math.random() * 1000000)})}><Dices /></Button>
+      </div>
+      {slider('Variation','variation')}
+      <details open>
+        <summary>Diffuse</summary>
+        {color('Base Color','baseColor')}
+        {color('Shadow','shadow')}
+        {slider('Shadow Power','shadowPower')}
+        {slider('Shadow Spread','shadowSpread')}
+        {color('AO Color','aoColor')}
+        {slider('AO','ao')}
+        {slider('AO Spread','aoSpread')}
+      </details>
+      <p className="mt-3">AO darkens creases and contact areas. Seed varies the surface color.</p>
+    </div>
+  )
+}
 export default function Inspector({
+  material,
+  changeMaterial,
+  editingFill,
+  enableShading,
+  startFill,
   openBrushes,
   diffuse,
   face,
@@ -364,20 +430,12 @@ export default function Inspector({
             {tool === 'Brush' && <BrushButton name={cfg.tip} open={openBrushes} />}
             {tool === 'SimpleDiffuse' && (
               <>
-                <Choice choices={['Model','Mesh','Face']} selected={cfg.scope || 'Model'}
-                  set={(scope) => update({scope})}/>
-                <p className="mt-3">
-                  {cfg.scope === 'Mesh' ? 'Click a connected mesh to fill it.' :
-                  cfg.scope === 'Face' ? 'Click a face to fill it.' : 'Fill the entire model with the foreground color.'}
-                  {' '}Creates a Base Color layer and maps missing faces using your UV settings.
-                </p>
-                <Button className="w-full mt-3" size="sm" disabled={!!cfg.scope && cfg.scope !== 'Model' && !face}
-                  onClick={()=>diffuse(face)}>
-                  <i className="diffuse-swatch" style={{background:cfg.color}} />
-                  {cfg.scope === 'Mesh' ? 'Apply to selected mesh' :
-                   cfg.scope === 'Face' ? (face ? 'Apply to face '+(face.id+1) : 'Pick a face') :
-                   'Apply to model'}
-                </Button>
+                {!map.current.diffuse && /^SimpleDiffuse · (Model|Face|Mesh)$/.test(map.current.name) && (
+                  <Button variant="outline" size="sm" className="mb-3 w-full"
+                    onClick={enableShading}>Enable shading on this layer</Button>
+                )}
+                <DiffuseControls material={material} change={changeMaterial} editing={editingFill}
+                  startFill={startFill} apply={diffuse} cfg={cfg} face={face} />
               </>
             )}
             {['Brush', 'Eraser'].includes(tool) && (
@@ -462,7 +520,7 @@ export default function Inspector({
                 set={(gradient) => update({ gradient })}
               />
             )}
-            {['Brush', 'Eraser', 'Gradient', 'Fill', 'SimpleDiffuse'].includes(tool) && (
+            {!editingFill && ['Brush', 'Eraser', 'Gradient', 'Fill', 'SimpleDiffuse'].includes(tool) && (
               <Range
                 label="Opacity"
                 value={cfg.opacity}
