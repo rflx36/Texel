@@ -277,6 +277,28 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   }, [project, paint?.region])
   useLayoutEffect(() => {
     const v = api.current
+    if (!paint?.stamp || !v) return
+    const map = paint.map
+    const texture = flat ? v.raw[map.index] : map.texture
+    function draw(image) {
+      const source = image || map.canvas
+      if (!image && texture.image === source) return
+      texture.image = source
+      texture.needsUpdate = true
+      v.render()
+    }
+    const unsubscribe = paint.stamp.subscribe(draw)
+    return () => {
+      unsubscribe()
+      if (texture.image !== map.canvas) {
+        texture.image = map.canvas
+        texture.needsUpdate = true
+        if (api.current) v.render()
+      }
+    }
+  }, [paint?.stamp, paint?.map, flat])
+  useLayoutEffect(() => {
+    const v = api.current
     if (!v) return
     v.controls.mouseButtons.LEFT =
       preview || tool === 'Hand' ? T.MOUSE.ROTATE : null
@@ -380,6 +402,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         style={{ cursor: preview ? 'grab' : pointer(tool) }}
         ref={el}
         {...events}
+        onWheel={() => paint?.stamp.clear()}
         onContextMenu={(e) => e.preventDefault()}
       />
       {failed && (
@@ -544,15 +567,19 @@ export function TextureView({ project, paint, change, tool }) {
   }, [])
   useLayoutEffect(() => {
     const ctx = canvas.current.getContext('2d')
-    ctx.clearRect(0, 0, map.w, map.h)
-    ctx.drawImage(map.canvas, 0, 0)
-    if (alpha) {
-      ctx.save()
-      ctx.globalCompositeOperation = 'destination-in'
-      ctx.drawImage(alpha, 0, 0)
-      ctx.restore()
+    function draw(image) {
+      ctx.clearRect(0, 0, map.w, map.h)
+      ctx.drawImage(image || map.canvas, 0, 0)
+      if (alpha) {
+        ctx.save()
+        ctx.globalCompositeOperation = 'destination-in'
+        ctx.drawImage(alpha, 0, 0)
+        ctx.restore()
+      }
     }
-  }, [map, change, alpha])
+    draw()
+    return paint.stamp.subscribe(draw)
+  }, [map, change, alpha, paint.stamp])
   useLayoutEffect(() => {
     nav.texture = view
     nav.wire = wire
@@ -600,6 +627,7 @@ export function TextureView({ project, paint, change, tool }) {
       ref={ref}
       onContextMenu={(e) => e.preventDefault()}
       onWheel={(e) => {
+        events.onPointerLeave()
         const b = ref.current.getBoundingClientRect()
         zoom(
           Math.exp(-e.deltaY * 0.0016),
@@ -613,6 +641,7 @@ export function TextureView({ project, paint, change, tool }) {
         style={{ cursor: pointer(tool) }}
         onPointerDown={(e) => {
           if (e.button !== 0 || tool === 'Hand') {
+            events.onPointerLeave()
             drag.current = { x: e.clientX - view.x, y: e.clientY - view.y }
             e.currentTarget.setPointerCapture(e.pointerId)
           } else events.onPointerDown(e)

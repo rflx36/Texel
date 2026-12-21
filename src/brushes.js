@@ -104,6 +104,9 @@ export class TipPath {
     const name = this.tip.name
     const square = cfg.shape === 'Square'
     const ink = (x, y, d, opacity = 1) => {
+      // Cropped hover previews still generate noise in atlas coordinates.
+      x -= map.offsetX ?? 0
+      y -= map.offsetY ?? 0
       if (x < 0 || y < 0 || x >= map.w || y >= map.h || d >= 1) return
       const t = Math.min(1, d)
       const amount = opacity * (soft ? Math.min(1, (1 - d) / soft) : 1)

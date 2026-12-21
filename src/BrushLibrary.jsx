@@ -58,19 +58,82 @@ function Preview({ tip, small = false }) {
   )
 }
 
-export function BrushButton({ name, open }) {
+function StrokePreview({ cfg, index, tip }) {
+  const ref = useRef()
+  const { size, shape, color, end, opacity, hardness, gradientBrush } = cfg
+  const w = Math.max(80, size * 5)
+  const h = Math.round(w / 2.5)
+  useLayoutEffect(() => {
+    const data = new Uint8ClampedArray(w * h * 4)
+    const stroke = new Stroke(
+      { w, h, index, data },
+      {
+        tool: 'Brush',
+        tip: tip.name,
+        size,
+        shape,
+        color,
+        end,
+        opacity,
+        hardness,
+        gradientBrush,
+        seed: 43823,
+      },
+    )
+    const drip = tip.name === 'Leaks' || tip.name === 'Rain'
+    const pad = Math.ceil(Math.max(w * 0.08, size * 0.66))
+    let previous
+    for (let x = pad; x <= w - pad; x += Math.max(1, Math.floor(size / 12))) {
+      const phase = (x - pad) / (w - 2 * pad)
+      const y = Math.round(
+        h *
+          ((drip ? 0.24 : 0.5) + (drip ? 0.05 : 0.14) * Math.sin(phase * 6.28)),
+      )
+      if (previous) stroke.line(previous, { x, y })
+      else stroke.dab({ x, y })
+      previous = { x, y }
+    }
+    ref.current.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0)
+  }, [
+    tip,
+    w,
+    h,
+    index,
+    size,
+    shape,
+    color,
+    end,
+    opacity,
+    hardness,
+    gradientBrush,
+  ])
+  return (
+    <canvas
+      ref={ref}
+      className="stroke-preview"
+      width={w}
+      height={h}
+      aria-label={tip.name + ' stroke preview'}
+    />
+  )
+}
+
+export function BrushButton({ name, open, cfg, index }) {
   const tip = findTip(name)
   return (
-    <button
-      className="tip-trigger"
-      aria-label={'Brush library · ' + tip.name}
-      aria-haspopup="dialog"
-      onClick={open}
-    >
-      <Preview tip={tip} small />
-      <span>{tip.name}</span>
-      <ChevronsUpDown size={14} />
-    </button>
+    <>
+      <button
+        className="tip-trigger"
+        aria-label={'Brush library · ' + tip.name}
+        aria-haspopup="dialog"
+        onClick={open}
+      >
+        <Preview tip={tip} small />
+        <span>{tip.name}</span>
+        <ChevronsUpDown size={14} />
+      </button>
+      {!!tip.spacing && <StrokePreview cfg={cfg} index={index} tip={tip} />}
+    </>
   )
 }
 

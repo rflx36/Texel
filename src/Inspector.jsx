@@ -427,7 +427,7 @@ export default function Inspector({
         </button>
         {fold.tools && (
           <div className="mt-3">
-            {tool === 'Brush' && <BrushButton name={cfg.tip} open={openBrushes} />}
+            {tool === 'Brush' && <BrushButton name={cfg.tip} open={openBrushes} cfg={cfg} index={index} />}
             {tool === 'SimpleDiffuse' && (
               <>
                 {!map.current.diffuse && /^SimpleDiffuse · (Model|Face|Mesh)$/.test(map.current.name) && (

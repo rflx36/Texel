@@ -37,6 +37,8 @@ import { capture, swapSnapshot } from './session'
 import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
 import BrushLibrary from './BrushLibrary'
+import { findTip } from './brushes'
+import { createBrushPreview } from './brushPreview'
 import { prepareDiffuse, prepareUpgrade } from './diffuse'
 import { materialDefaults, shadeLayer } from './bake'
 import { Stroke, swap, names, rectangle, hex, gray } from './paint'
@@ -69,7 +71,7 @@ const tools = [
   ['Hand', Hand, 'H'],
 ]
 const initial = [
-  ['#fb91a9', '#50303b'],
+  ['#ffb3c5', '#50303b'],
   ['#8080ff', '#d280e1'],
   ['#333333', '#dddddd'],
   ['#ffffff', '#000000'],
@@ -279,6 +281,29 @@ export default function Editor({ logo, keys, project, close, help }) {
     [project, map, map.w, map.h, target, scope, project.uvRevision],
   )
   cfg.focusMask = region?.mask
+  const stamp = React.useMemo(createBrushPreview, [])
+  const stampSeed = useRef(null)
+  const stampPoint = useRef(null)
+  const textured = active === 'Brush' && !!findTip(cfg.tip).spacing && !picking && !dialog && !help
+  function clearStamp() {
+    stampPoint.current = null
+    stamp.clear()
+  }
+  function previewStamp(p, is3D) {
+    if (!textured || !p || (is3D && !p.face?.points) ||
+        (region && (!region.mask[p.y * map.w + p.x] || (is3D && !region.selected.has(p.face)))))
+      return clearStamp()
+    stampPoint.current = { p, is3D }
+    stampSeed.current ??= Math.floor(Math.random() * 2147483647)
+    const clip = is3D && project.creator && !region ? box(p.face.points) : null
+    stamp.show(map, { ...cfg, clip, seed: stampSeed.current }, p)
+  }
+  React.useLayoutEffect(() => {
+    if (stampPoint.current) previewStamp(stampPoint.current.p, stampPoint.current.is3D)
+    return stamp.clear
+  }, [stamp, textured, cfg.size, cfg.tip, cfg.opacity, cfg.shape, cfg.hardness,
+      cfg.color, cfg.end, cfg.gradientBrush, region, selection])
+  React.useLayoutEffect(() => clearStamp, [stamp, map, version, view])
   function toggleFocus() {
     if (gesture.current) return
     if (target || picking) {
@@ -653,6 +678,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function events(pick, is3D) {
     function hide() {
+      clearStamp()
       hover.current = null
       if (pos.current) pos.current.textContent = ''
       if (linked.current) linked.current.style.display = 'none'
@@ -675,6 +701,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       setSample({ x: e.clientX, y: e.clientY, now: c, before: g.before })
     }
     function down(e) {
+      clearStamp()
       if (e.button !== 0 || (active === 'Hand' && !picking) || gesture.current)
         return
       const p = pick(e.clientX, e.clientY)
@@ -754,6 +781,10 @@ export default function Editor({ logo, keys, project, close, help }) {
       }
       e.target.setPointerCapture(e.pointerId)
       if (is3D && project.creator && !region) cfg.clip = box(p.face.points)
+      if (textured) {
+        cfg.seed = stampSeed.current ?? undefined
+        stampSeed.current = null
+      }
       const stroke = tool === 'Marquee' ? null : new Stroke(map, cfg)
       gesture.current = {
         tool,
@@ -789,6 +820,8 @@ export default function Editor({ logo, keys, project, close, help }) {
       if (pos.current)
         pos.current.textContent = p ? 'X ' + p.x + '   Y ' + p.y : ''
       if (!g && !region) hover.current = p
+      if (!g && !e.buttons) previewStamp(p, is3D)
+      else clearStamp()
       if (is3D && !p?.face?.points) {
         if (linked.current) linked.current.style.display = 'none'
         if (marker.current) marker.current.style.display = 'none'
@@ -876,7 +909,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           finish()
         }
       },
-      onPointerCancel: () => finish(true),
+      onPointerCancel: () => { clearStamp(); finish(true) },
     }
   }
   async function save(which) {
@@ -978,6 +1011,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       if (e.key === ' ') hold(false)
     }
     function blur() {
+      clearStamp()
       setAlt(false)
       hold(false)
       finish()
@@ -992,6 +1026,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     }
   })
   const paint = {
+    stamp,
     map,
     cfg,
     selection,

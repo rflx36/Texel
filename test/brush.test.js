@@ -166,7 +166,7 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
       })
     const color = () => el('[aria-label="Hex color"]').value
     const foreground = color().toLowerCase()
-    assert.equal(foreground, '#fb91a9')
+    assert.equal(foreground, '#ffb3c5')
     await key('keydown')
     assert.match(surface.style.cursor, /url\(/)
     assert.equal(
