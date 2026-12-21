@@ -10,7 +10,7 @@ import {
   firstFit,
   faceSize,
 } from '../src/atlas.js'
-import { solid, layer, editLayer, compose } from '../src/layers.js'
+import { solid, layer, editLayer, compose, resetMap } from '../src/layers.js'
 import {boundary,focusRegion,faceAt} from '../src/focus.js'
 import { wand, soften } from '../src/selection.js'
 import {
@@ -43,6 +43,61 @@ function scene() {
   setupFaces(p)
   return p
 }
+test('removing a map resets both paint and eraser data to the project defaults', () => {
+  const p = recoverable()
+  p.creator = false
+  const values = [[191, 192, 192], [128, 128, 255], [191, 191, 191], [0, 0, 0]]
+  for (const m of p.maps) {
+    m.layers[0].data.fill(42)
+    resetMap(p, m)
+    assert.equal(m.layers.length, 1)
+    const [base] = m.layers
+    assert.equal(base.id, m.active)
+    assert.equal(base.name, 'Background')
+    assert.deepEqual([...base.data], Array(64).fill([...values[m.index], 255]).flat())
+    assert.deepEqual(base.original, base.data)
+    assert.notEqual(base.original, base.data)
+  }
+  p.creator = true
+  resetMap(p, p.maps[0])
+  assert.deepEqual([...p.maps[0].data.slice(0, 4)], [0, 0, 0, 255])
+})
+test('reset fixes mismatched dimensions, survives recovery and supports undo, redo and both packers', async () => {
+  const p = recoverable()
+  p.creator = false
+  for (const m of p.maps) {
+    m.w = m.index === 3 ? 4 : 16
+    m.h = m.index === 3 ? 2 : 8
+    m.layers[0].data = solid(m.w, m.h, m.index, false)
+    m.layers[0].original = m.data.slice()
+  }
+  const metal = p.maps[3]
+  editLayer(metal, 'add', metal.active)
+  metal.data.fill(255)
+  assign(p.faces[0], { x: 10, y: 2, w: 4, h: 4 })
+  syncUV(p)
+  const points = p.faces[0].points
+  const other = p.maps.slice(0, 3).map((m) => m.layers)
+  assert.throws(() => optimize(p), /matching dimensions/)
+  const item = { map: metal, type: 'reset', before: capture(p, metal, 'reset') }
+  resetMap(p, metal)
+  assert.equal(p.faces[0].points, points)
+  other.forEach((stack, i) => assert.equal(p.maps[i].layers, stack))
+  assert.deepEqual(metal.data, solid(16, 8, 3))
+  const q = await decodeSession(encodeSession(p, { undo: [item], redo: [] }, {}), recoverable)
+  const entry = q.restored.history.undo[0]
+  const m = q.maps[3]
+  swapSnapshot(q, entry)
+  assert.deepEqual([m.w, m.h, m.layers.length], [4, 2, 2])
+  assert.equal(m.active, m.layers[1].id)
+  assert.ok(m.data.every((v) => v === 255))
+  swapSnapshot(q, entry)
+  assert.deepEqual([m.w, m.h, m.layers.length], [16, 8, 1])
+  assert.equal(optimize(q), true)
+  assert.equal(optimize(q, true), true)
+  assert.deepEqual([m.w, m.h], [8, 8])
+  assert.deepEqual(m.data, solid(8, 8, 3))
+})
 test('a mesh with no UVs starts black, each polygon owns both triangles', () => {
   const p = scene(),
     m = p.meshes[0]

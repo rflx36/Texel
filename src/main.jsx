@@ -44,6 +44,7 @@ function Brand() {
 }
 const shortcuts = [
   ['Brush', 'B'],
+  ['SimpleDiffuse', 'D'],
   ['Toggle focus', 'F'],
   ['Eraser', 'E'],
   ['Marquee', 'M'],

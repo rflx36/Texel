@@ -1,3 +1,5 @@
+import { findTip, TipPath } from './brushes.js'
+
 export const names = ['Base Color', 'Normal', 'Roughness', 'Metallic']
 export const suffix = ['BaseColor', 'NormalGL', 'Roughness', 'Metalness']
 export const defaults = ['#bfc0c0', '#8080ff', '#bfbfbf', '#000000']
@@ -81,6 +83,8 @@ export class Stroke {
     this.top = map.h
     this.right = 0
     this.bottom = 0
+    const tip = findTip(settings.tip)
+    if (settings.tool === 'Brush' && tip.spacing) this.path = new TipPath(this, tip)
   }
   paint(x, y, amount = 1, t = 0) {
     const { map: m, cfg: s } = this
@@ -121,6 +125,7 @@ export class Stroke {
     this.bottom = Math.max(y, this.bottom)
   }
   dab(p) {
+    if (this.path) return this.path.start(p)
     let { size, hardness, shape } = this.cfg
     const r = size / 2,
       off = size % 2 === 0 ? 0.5 : 0
@@ -151,6 +156,7 @@ export class Stroke {
       }
   }
   line(a, b) {
+    if (this.path) return this.path.line(a, b)
     let n = Math.max(
       1,
       Math.ceil(

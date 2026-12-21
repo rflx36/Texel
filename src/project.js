@@ -2,9 +2,9 @@ import * as THREE from 'three'
 import { FBXLoader } from 'virtual:polygon-fbx'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { setupFaces, syncUV } from './atlas'
-import { installStack, layer } from './layers'
+import { installStack, layer, neutralColor } from './layers'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
-import { defaults, suffix, names, stats } from './paint'
+import { suffix, names, stats } from './paint'
 import fbx from './sample/Rattlejaw.fbx?url'
 import color from './sample/Rattlejaw_BaseColor.png'
 import normal from './sample/Rattlejaw_NormalGL.png'
@@ -59,7 +59,7 @@ export function makeMap(image, index, w, h, creator) {
     ctx.drawImage(image, 0, 0)
     image.close()
   } else {
-    ctx.fillStyle = creator && index === 0 ? '#000' : defaults[index]
+    ctx.fillStyle = neutralColor(index, creator)
     ctx.fillRect(0, 0, w, h)
   }
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -109,8 +109,11 @@ export async function openProject({ model, images, name }) {
   if (!meshes.length) throw Error('The FBX does not contain any mesh geometry.')
   const decoded = await Promise.all(images.map(decode)),
     ref = decoded.find(Boolean)
+  // makeMap closes each ImageBitmap, which clears its dimensions.
+  const width = ref?.width ?? 8
+  const height = ref?.height ?? 8
   const maps = decoded.map((im, i) =>
-    makeMap(im, i, ref?.width || 8, ref?.height || 8, !ref),
+    makeMap(im, i, width, height, !ref),
   )
   const [c, n, r, m] = maps.map((v) => v.texture)
   const material = new THREE.MeshStandardMaterial({

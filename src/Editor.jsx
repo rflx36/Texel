@@ -7,6 +7,7 @@ import {
   Eraser,
   SquareDashed,
   PaintBucket,
+  PaintRoller,
   Blend,
   Pipette,
   Hand,
@@ -21,6 +22,7 @@ import {
   ChevronRight,
   FolderOpen,
   LoaderCircle,
+  Trash2,
 } from 'lucide-react'
 import { View3D, TextureView, Icon } from './views'
 import { Button } from './components/ui/button'
@@ -34,8 +36,10 @@ import {
 import { capture, swapSnapshot } from './session'
 import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
+import BrushLibrary from './BrushLibrary'
+import { applyDiffuse } from './diffuse'
 import { Stroke, swap, names, rectangle, hex, gray } from './paint'
-import { editLayer } from './layers'
+import { editLayer, neutralColor, resetMap } from './layers'
 import { faceAt, focusRegion } from './focus'
 import { LayersPanel, UVPanel, PatchSize, FocusPanel } from './Panels'
 import {
@@ -46,8 +50,9 @@ import {
   contains,
   box,
   bounds,
-  optimize,
+  applyLayout,
 } from './atlas'
+import { planAtlas } from './packing'
 import { wand, soften } from './selection'
 import { clamp } from './paint'
 import { exportMaps, exportMesh, saveProject } from './project'
@@ -57,6 +62,7 @@ const tools = [
   ['Marquee', SquareDashed, 'M'],
   ['Magic wand', WandSparkles, 'W'],
   ['Fill', PaintBucket, 'G'],
+  ['SimpleDiffuse', PaintRoller, 'D'],
   ['Gradient', Blend, 'Shift G'],
   ['Eyedropper', Pipette, 'I'],
   ['Hand', Hand, 'H'],
@@ -112,6 +118,8 @@ export default function Editor({ logo, keys, project, close, help }) {
   const linked = useRef(),
     marker = useRef()
   const map = project.maps[index],
+    removing = dialog.remove,
+    layout = dialog.layout,
     cfg = {
       ...preset,
       ...configs[tool],
@@ -172,6 +180,11 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function changeTool(t) {
     if (gesture.current) return
+    if (t === 'SimpleDiffuse') {
+      channel(0)
+      setPicking(false)
+      setFold((s) => ({ ...s, tools: true }))
+    }
     if (t === 'Eyedropper' && tool !== 'Eyedropper') previous.current = tool
     if (uv) switchView('Split')
     scrollTools()
@@ -179,6 +192,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function channel(i) {
     if (gesture.current) return
+    if (i !== 0 && tool === 'SimpleDiffuse') pickTool('Brush')
     hover.current = null
     setIndex(i)
     select(null)
@@ -213,7 +227,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     [visibility, setVisibility] = useState(ui.visibility ?? 50)
   const region = React.useMemo(
     () => focusRegion(project, map, target, scope),
-    [project, map, target, scope, project.uvRevision],
+    [project, map, map.w, map.h, target, scope, project.uvRevision],
   )
   cfg.focusMask = region?.mask
   function toggleFocus() {
@@ -297,16 +311,17 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   // Layout and layer commands replace immutable stack entries. Paint commands
   // store pixel deltas against a layer id and replay in the same history.
-  function edit(fn, type = 'layer') {
+  function edit(fn, type = 'layer', subject = map) {
     if (gesture.current) return
-    const maps = type === 'atlas' ? project.maps : type === 'layer' ? [map] : []
-    const before = capture(project, map, type)
+    const before = capture(project, subject, type)
+    const maps = before.stacks.map((s) => project.maps[s.index])
     function apply() {
       if (before.points) {
         syncUV(project)
         select(null)
         setSetting(false)
       }
+      if (type === 'reset' && subject === map) select(null)
       for (const m of maps) m.update()
       redraw((n) => n + 1)
     }
@@ -327,7 +342,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           0,
         ) +
         (before.points?.length || 0) * 8
-      push({ map, bytes, type, before })
+      push({ map: subject, bytes, type, before })
       apply()
       return true
     } catch (e) {
@@ -337,6 +352,48 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function layerAction(action, id, changes) {
     edit(() => editLayer(map, action, id, changes))
+  }
+  function chooseTip(tip) {
+    show('')
+    configure((s) => {
+      const saved = { ...s.tips, [s.Brush?.tip || 'Basic Hard']: s.Brush }
+      const defaults = {
+        size: Math.min(tip.size, Math.max(3, Math.round(Math.min(map.w, map.h) / 3))),
+        hardness: tip.hardness,
+        opacity: 100,
+        shape: 'Round',
+      }
+      return { ...s, tips: saved, Brush: { ...(saved[tip.name] || defaults), tip: tip.name } }
+    })
+    scrollTools()
+  }
+  function diffuse(f) {
+    const scope = cfg.scope || 'Model'
+    let count
+    if (edit(() => {
+      count = applyDiffuse(project, scope, f, patch, cfg.color, cfg.opacity)
+    }, 'atlas')) {
+      if (f) focus(f)
+      record(cfg.color)
+      flash('SimpleDiffuse · ' + count + (count === 1 ? ' face' : ' faces'))
+    }
+  }
+  function askRemove(subject) {
+    if (!gesture.current) show({ remove: subject })
+  }
+  function previewLayout(command) {
+    if (gesture.current) return
+    try {
+      const shrink = command === 'shrink'
+      show({ layout: planAtlas(project, shrink), shrink })
+    } catch (error) {
+      flash(error.message)
+    }
+  }
+  function confirmRemove() {
+    show('')
+    if (edit(() => resetMap(project, removing), 'reset', removing))
+      flash(names[removing.index] + ' reset · ' + removing.w + ' × ' + removing.h)
   }
   function newFace(f) {
     show('')
@@ -439,6 +496,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (!p) return
     if (p.before) {
       swapSnapshot(project, p)
+      if (p.type === 'reset' && p.map === map) select(null)
       if (p.before.points) {
         select(null)
         setSetting(false)
@@ -449,8 +507,10 @@ export default function Editor({ logo, keys, project, close, help }) {
       repaint(p.map)
     }
     hist.current[redo ? 'undo' : 'redo'].push(p)
-    if (index !== p.map.index) channel(p.map.index)
-    if (uv && p.map.index !== 0) setView('Split')
+    if (!(uv && p.type === 'reset')) {
+      if (index !== p.map.index) channel(p.map.index)
+      if (uv && p.map.index !== 0) setView('Split')
+    }
     dirty.current = true
     redraw((n) => n + 1)
   }
@@ -533,6 +593,15 @@ export default function Editor({ logo, keys, project, close, help }) {
         return
       }
       if (uv) return uvDown(p, e, is3D)
+      if (active === 'SimpleDiffuse' && !e.altKey) {
+        const f = faceAt(project, map, p, face)
+        if (!f && cfg.scope && cfg.scope !== 'Model') {
+          flash('Pick a face or a mapped pixel')
+          return
+        }
+        diffuse(f)
+        return
+      }
       if (
         region &&
         (!region.mask[p.y * map.w + p.x] ||
@@ -836,6 +905,8 @@ export default function Editor({ logo, keys, project, close, help }) {
     face: uv || dialog === 'face' ? face : scope==='Face'?target:null,
     hint: picking
       ? 'Click a face to focus'
+      : active === 'SimpleDiffuse'
+        ? 'Click to fill ' + (cfg.scope === 'Face' ? 'a face' : cfg.scope === 'Mesh' ? 'a mesh' : 'the entire model')
       : region
         ? 'Focused · F to release'
         : uv
@@ -1000,13 +1071,17 @@ export default function Editor({ logo, keys, project, close, help }) {
                   reference,
                   setting,
                   modify,
-                  pack: show,
+                  pack: previewLayout,
+                  askRemove,
                   ...patchProps,
                 }}
               />
             ) : (
               <>
                 <Inspector
+                  openBrushes={() => show('brushes')}
+                  diffuse={diffuse}
+                  face={face}
                   fold={fold}
                   setFold={setFold}
                   tool={tool}
@@ -1041,6 +1116,16 @@ export default function Editor({ logo, keys, project, close, help }) {
                 region,
               }}
             />
+            {!uv && (
+              <div className="diffuse-entry">
+                <Button className="w-full" size="sm"
+                  variant={tool === 'SimpleDiffuse' ? 'active' : 'outline'}
+                  aria-pressed={tool === 'SimpleDiffuse'}
+                  onClick={() => changeTool('SimpleDiffuse')}>
+                  <PaintRoller size={15} /> SimpleDiffuse <kbd className="ml-auto">D</kbd>
+                </Button>
+              </div>
+            )}
             <LayersPanel
               map={map}
               act={layerAction}
@@ -1050,6 +1135,18 @@ export default function Editor({ logo, keys, project, close, help }) {
               }}
               version={version}
             />
+            {!uv && (
+              <section>
+                <div className="flex items-center justify-between mb-3">
+                  <h3>{names[index]}</h3>
+                  <span className="muted text-xs">{map.w} × {map.h} px</span>
+                </div>
+                <Button className="w-full" variant="outline" size="sm"
+                  onClick={() => askRemove(map)}>
+                  <Trash2 size={14} /> Remove map
+                </Button>
+              </section>
+            )}
           </aside>
         </div>
       </div>
@@ -1126,19 +1223,51 @@ export default function Editor({ logo, keys, project, close, help }) {
       )}
       <Dialog open={!!dialog} onOpenChange={(v) => !v && show('')}>
         <DialogContent>
-          {dialog === 'pack' || dialog === 'shrink' ? (
+          {dialog === 'brushes' ? (
+            <BrushLibrary active={cfg.tip} choose={chooseTip} diffuse={() => {
+              show('')
+              changeTool('SimpleDiffuse')
+            }} />
+          ) : removing ? (
+            <>
+              <DialogTitle>Remove {names[removing.index]} map?</DialogTitle>
+              <DialogDescription>
+                Replace {removing.layers.length === 1 ? 'the current layer' : 'all ' + removing.layers.length + ' layers'} with
+                one neutral background ({neutralColor(removing.index, project.creator).toUpperCase()})
+                at the Base Color size of {project.maps[0].w} × {project.maps[0].h} px.
+                UVs and other maps stay unchanged. You can undo this.
+              </DialogDescription>
+              <div className="flex justify-end gap-2 mt-5">
+                <Button variant="ghost" onClick={() => show('')}>Cancel</Button>
+                <Button onClick={confirmRemove}>Remove map</Button>
+              </div>
+            </>
+          ) : layout ? (
             <>
               <DialogTitle>
-                {dialog === 'shrink'
+                {dialog.shrink
                   ? 'Optimize texture size?'
                   : 'Optimize atlas layout?'}
               </DialogTitle>
+              <dl className="my-4 grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 rounded-lg border border-line p-3 text-sm tabular-nums">
+                <dt className="text-muted">Used texels</dt>
+                <dd className="text-right">{layout.used.toLocaleString()}</dd>
+                <dt className="text-muted">Current size</dt>
+                <dd className="text-right">{map.w} × {map.h}</dd>
+                {dialog.shrink && (
+                  <>
+                    <dt className="text-muted">Minimum by area</dt>
+                    <dd className="text-right">{layout.target} × {layout.target}</dd>
+                  </>
+                )}
+                <dt>Packed size</dt>
+                <dd className="text-right text-primary">{layout.width} × {layout.height}</dd>
+              </dl>
               <DialogDescription>
-                {dialog === 'shrink'
-                  ? 'Packs UVs into the smallest fitting square found, starting at 8 × 8 and doubling as needed.'
-                  : 'Packs regions on the current canvas.'}{' '}
-                Every layer moves with its UVs. Unreferenced pixels may be
-                discarded. You can undo this change.
+                {dialog.shrink && layout.width > layout.target &&
+                  'The smaller square has enough pixels, but the packer couldn’t fit the UV shapes at their original scale. '}
+                Shared texels count once. Every layer moves with its UVs.
+                Unused pixels may be discarded. You can undo this change.
               </DialogDescription>
               <div className="flex justify-end gap-2 mt-5">
                 <Button variant="ghost" onClick={() => show('')}>
@@ -1147,16 +1276,9 @@ export default function Editor({ logo, keys, project, close, help }) {
                 <Button
                   onClick={() => {
                     show('')
-                    const ok = edit(
-                      () => optimize(project, dialog === 'shrink'),
-                      'atlas',
-                    )
+                    const ok = edit(() => applyLayout(project, layout), 'atlas')
                     if (ok) flash('Packed atlas · ' + map.w + ' × ' + map.h)
-                    else if (
-                      ok === false &&
-                      project.maps.every((m) => m.w === map.w && m.h === map.h)
-                    )
-                      flash('No tighter layout found')
+                    else if (ok === false) flash('Already packed · ' + map.w + ' × ' + map.h)
                   }}
                 >
                   Optimize

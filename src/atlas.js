@@ -1,4 +1,5 @@
 import { BufferAttribute, Vector3 } from 'three'
+import { planAtlas } from './packing.js'
 import { solid } from './layers.js'
 
 export function setupFaces(project) {
@@ -166,11 +167,6 @@ export function contains(points, x, y) {
   }
   return inside
 }
-function overlap(a, b) {
-  return (
-    a.x < b.x + b.w && a.y < b.y + b.h && b.x < a.x + a.w && b.y < a.y + a.h
-  )
-}
 export function firstFit(used, width, height, w, h) {
   // First free horizontal gap, visiting rows in top-to-bottom order.
   const rows = [...new Set([0, ...used.map((b) => b.y + b.h)])].sort(
@@ -189,18 +185,21 @@ export function firstFit(used, width, height, w, h) {
     if (x + w <= width) return { x, y, w, h }
   }
 }
-function rebuild(project, w, h, moves) {
+export function rebuild(project, w, h, moves) {
   const resized = project.maps.map((m) => {
     function copy(src, base) {
       const out = base
         ? solid(w, h, m.index, project.creator)
         : new Uint8ClampedArray(w * h * 4)
       for (const { from, to } of moves) {
-        for (let row = 0; row < from.h; row++) {
-          const off = ((from.y + row) * m.w + from.x) * 4
+        // Growth copies the full canvas. Packing copies just the referenced
+        // runs so other islands can use gaps in an irregular shape.
+        const dx = to.x - from.x, dy = to.y - from.y
+        for (const run of from.runs) {
+          const off = (run.y * m.w + run.x) * 4
           out.set(
-            src.subarray(off, off + from.w * 4),
-            ((to.y + row) * w + to.x) * 4,
+            src.subarray(off, off + run.w * 4),
+            ((run.y + dy) * w + run.x + dx) * 4,
           )
         }
       }
@@ -241,10 +240,10 @@ export function allocate(project, face, width, height, projection) {
       throw Error('Atlas limit reached. Optimize or reuse a patch.')
   }
   const base = project.maps[0]
-  if (w !== base.w || h !== base.h)
-    rebuild(project, w, h, [
-      { from: { x: 0, y: 0, w: base.w, h: base.h }, to: { x: 0, y: 0 } },
-    ])
+  if (w !== base.w || h !== base.h) {
+    const runs = Array.from({ length: base.h }, (_, y) => ({ x: 0, y, w: base.w }))
+    rebuild(project, w, h, [{ from: { x: 0, y: 0, runs }, to: { x: 0, y: 0 } }])
+  }
   const l = base.layers[0],
     data = l.data.slice(),
     original = l.original.slice()
@@ -258,117 +257,12 @@ export function allocate(project, face, width, height, projection) {
   else assign(face, rect)
   return rect
 }
-// Pack rows at the first available skyline gap. Width is at most 4096,
-// so the running maximum window stays small even on large imported meshes.
-function packSquare(order, side) {
-  const levels = new Uint16Array(side),
-    queue = new Uint16Array(side)
-  const moves = []
-  for (const from of order) {
-    let x = -1,
-      y = side,
-      head = 0,
-      tail = 0
-    for (let i = 0; i < side; i++) {
-      while (head < tail && queue[head] <= i - from.w) head++
-      while (head < tail && levels[queue[tail - 1]] <= levels[i]) tail--
-      queue[tail++] = i
-      if (i >= from.w - 1 && levels[queue[head]] < y) {
-        y = levels[queue[head]]
-        x = i - from.w + 1
-        if (!y) break
-      }
-    }
-    if (x < 0 || y + from.h > side) return null
-    levels.fill(y + from.h, x, x + from.w)
-    moves.push({ from, to: { x, y, w: from.w, h: from.h } })
-  }
-  return moves
-}
-function compact(groups) {
-  const area = groups.reduce((n, r) => n + r.w * r.h, 0)
-  const orders = [
-    groups,
-    groups.slice().sort((a, b) => b.w - a.w || b.h - a.h),
-    groups.slice().sort((a, b) => b.w * b.h - a.w * a.h),
-  ]
-  const minX = groups.reduce((x, r) => Math.min(x, r.x), Infinity)
-  const minY = groups.reduce((y, r) => Math.min(y, r.y), Infinity)
-  for (let side = 8; side <= 4096; side *= 2) {
-    if (side * side < area || groups.some((r) => r.w > side || r.h > side))
-      continue
-    for (const order of orders) {
-      let moves = packSquare(order, side)
-      if (!moves && groups.length <= 128) {
-        const used = []
-        moves = []
-        for (const from of order) {
-          const to = firstFit(used, side, side, from.w, from.h)
-          if (!to) {
-            moves = null
-            break
-          }
-          used.push(to)
-          moves.push({ from, to })
-        }
-      }
-      if (moves) return { width: side, height: side, moves }
-    }
-    // Keep an already valid tight layout when another ordering fails to fit.
-    if (
-      groups.every((r) => r.x - minX + r.w <= side && r.y - minY + r.h <= side)
-    ) {
-      return {
-        width: side,
-        height: side,
-        moves: groups.map((from) => ({
-          from,
-          to: { x: from.x - minX, y: from.y - minY },
-        })),
-      }
-    }
-  }
-  throw Error('No square atlas fits within 4096 × 4096.')
-}
 export function optimize(p, shrink = false) {
+  return applyLayout(p, planAtlas(p, shrink))
+}
+
+export function applyLayout(p, { width, height, moves }) {
   const { w, h } = p.maps[0]
-  if (p.maps.some((m) => m.w !== w || m.h !== h))
-    throw Error('Packing requires maps with matching dimensions.')
-  // Shared or partially overlapping references must travel as one block.
-  const groups = []
-  for (let r of occupied(p)) {
-    let i
-    while ((i = groups.findIndex((g) => overlap(g, r))) !== -1) {
-      const [g] = groups.splice(i, 1)
-      const x = Math.min(g.x, r.x),
-        y = Math.min(g.y, r.y)
-      r = {
-        x,
-        y,
-        w: Math.max(r.x + r.w, g.x + g.w) - x,
-        h: Math.max(r.y + r.h, g.y + g.h) - y,
-        faces: g.faces.concat(r.faces),
-      }
-    }
-    groups.push(r)
-  }
-  if (!groups.length) throw Error('Assign a face first.')
-  groups.sort((a, b) => b.h - a.h || b.w - a.w || a.y - b.y || a.x - b.x)
-  let width = w,
-    height = h,
-    moves = []
-  if (shrink) {
-    const packed = compact(groups)
-    ;({ width, height, moves } = packed)
-  } else {
-    const used = []
-    for (const from of groups) {
-      const to = firstFit(used, width, height, from.w, from.h)
-      if (!to) return false
-      moves.push({ from, to })
-      used.push(to)
-    }
-  }
   if (
     width === w &&
     height === h &&
@@ -379,8 +273,8 @@ export function optimize(p, shrink = false) {
   for (const { from, to } of moves)
     for (const f of from.faces)
       f.points = f.points.map(([x, y]) => [
-        x + to.x - from.x,
-        y + to.y - from.y,
+        x + (to.x - from.x),
+        y + (to.y - from.y),
       ])
   return true
 }

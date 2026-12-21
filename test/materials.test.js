@@ -1,0 +1,216 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
+import { applyDiffuse } from '../src/diffuse.js'
+import { setupFaces, assign, syncUV } from '../src/atlas.js'
+import { layer, solid } from '../src/layers.js'
+import { capture, swapSnapshot } from '../src/session.js'
+import { tips } from '../src/brushes.js'
+import { Stroke, swap } from '../src/paint.js'
+
+function scene() {
+  const geometry = new BufferGeometry()
+  const coords = []
+  const corners = [3, 0, 1, 1, 2, 3]
+  geometry.userData.polygons = [0, 1, 5].map((x, i) => {
+    const vertices = [
+      [x, 0, 0],
+      [x + 1, 0, 0],
+      [x + 1, 1, 0],
+      [x, 1, 0],
+    ]
+    for (const k of corners) coords.push(...vertices[k])
+    return [i * 6, corners]
+  })
+  geometry.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array(coords), 3),
+  )
+  const p = {
+    creator: true,
+    model: new Group(),
+    meshes: [new Mesh(geometry)],
+    maps: [0, 1, 2, 3].map((index) => {
+      const data = solid(8, 8, index)
+      const l = layer('Background', data, data.slice())
+      return { w: 8, h: 8, index, layers: [l], active: l.id, update() {} }
+    }),
+  }
+  setupFaces(p)
+  return p
+}
+const settings = { mode: 'Manual', w: 4, h: 4 }
+test('SimpleDiffuse on an empty model assigns unique patches at density, expands all maps and undoes as one edit', () => {
+  const p = scene(),
+    m = p.maps[0]
+  const item = { map: m, type: 'atlas', before: capture(p, m, 'atlas') }
+  assert.equal(
+    applyDiffuse(
+      p,
+      'Model',
+      null,
+      { mode: 'Auto', density: 20, studs: 4, units: 'studs' },
+      '#327b01',
+      68,
+    ),
+    3,
+  )
+  syncUV(p)
+  assert.equal(p.assigned, 3)
+  assert.deepEqual(
+    p.faces.map((f) => f.points[0]),
+    [
+      [0, 0],
+      [5, 0],
+      [10, 0],
+    ],
+  )
+  for (const map of p.maps) assert.deepEqual([map.w, map.h], [16, 16])
+  const fill = m.layers[1]
+  assert.equal(fill.id, m.active)
+  assert.equal(fill.opacity, 68)
+  assert.deepEqual([...fill.data.slice(0, 4)], [50, 123, 1, 255])
+  assert.equal(fill.data.filter((v, i) => i % 4 === 3 && v === 255).length, 75)
+  swapSnapshot(p, item)
+  assert.equal(p.assigned, 0)
+  assert.equal(m.layers.length, 1)
+  assert.equal(m.w, 8)
+  swapSnapshot(p, item)
+  assert.equal(p.assigned, 3)
+  assert.equal(m.layers.at(-1), fill)
+})
+test('mesh scope affects only edge-connected faces, face scope leaves the rest unmapped', () => {
+  for (const [scope, count] of [
+    ['Mesh', 2],
+    ['Face', 1],
+  ]) {
+    const p = scene()
+    assert.equal(
+      applyDiffuse(p, scope, p.faces[0], settings, '#ffee02', 100),
+      count,
+    )
+    assert.equal(p.faces.filter((f) => f.points).length, count)
+    assert.equal(p.faces[2].points, null)
+    assert.equal(
+      p.maps[0].layers.at(-1).data.filter((v, i) => i % 4 === 3 && v === 255)
+        .length,
+      count * 16,
+    )
+  }
+})
+test('face fill isolates overlapping UVs and copies original pixels and paint on every map', () => {
+  const p = scene()
+  for (const f of p.faces) assign(f, { x: 0, y: 0, w: 8, h: 8 })
+  for (const m of p.maps) {
+    const l = m.layers[0]
+    l.data[0] = 21 + m.index
+    l.original[0] = 61 + m.index
+  }
+  applyDiffuse(p, 'Face', p.faces[0], settings, '#ff0011', 100)
+  assert.deepEqual(
+    p.faces.map((f) => f.points[0]),
+    [
+      [8, 0],
+      [0, 0],
+      [0, 0],
+    ],
+  )
+  for (const m of p.maps) {
+    assert.equal(m.layers[0].data[32], 21 + m.index)
+    assert.equal(m.layers[0].original[32], 61 + m.index)
+  }
+  const fill = p.maps[0].layers.at(-1)
+  assert.equal(fill.data[3], 0)
+  assert.equal(fill.data[35], 255)
+})
+test('failed atlas growth leaves the project untouched', () => {
+  const p = scene()
+  p.maps[3].w = 4
+  assert.throws(
+    () =>
+      applyDiffuse(
+        p,
+        'Model',
+        null,
+        { mode: 'Manual', w: 8, h: 8 },
+        '#8899aa',
+        100,
+      ),
+    /Match map sizes/,
+  )
+  assert.ok(p.faces.every((f) => !f.points))
+  assert.ok(p.maps.every((m) => m.layers.length === 1))
+})
+
+function draw(tip, override = {}, split = false) {
+  const m = { w: 96, h: 96, data: new Uint8ClampedArray(96 * 96 * 4), index: 0 }
+  const s = new Stroke(m, {
+    tool: 'Brush',
+    tip: tip.name,
+    seed: 12,
+    shape: 'Round',
+    size: 22,
+    hardness: tip.hardness,
+    opacity: 100,
+    color: '#ffd093',
+    end: '#766351',
+    ...override,
+  })
+  const start = { x: 20, y: 29 },
+    end = { x: 74, y: 29 }
+  s.dab(start)
+  if (split) {
+    for (let x = 20; x < 74; x++) s.line({ x, y: 29 }, { x: x + 1, y: 29 })
+  } else s.line(start, end)
+  return [m.data, s]
+}
+test('all ten brushes produce distinct marks, respect hardness, size, opacity, selections and undo', () => {
+  const signatures = new Set()
+  const mask = new Uint8Array(96 * 96)
+  for (let i = 0; i < mask.length; i++) mask[i] = i % 96 < 55 ? 1 : 0
+  for (const tip of tips) {
+    const [d, s] = draw(tip)
+    assert.ok(s.dirty, tip.name)
+    signatures.add(Buffer.from(d).toString('base64'))
+    assert.notDeepEqual(d, draw(tip, { size: 10 })[0], tip.name)
+    assert.notDeepEqual(
+      draw(tip, { hardness: 0 })[0],
+      draw(tip, { hardness: 100 })[0],
+      tip.name,
+    )
+    const [limited] = draw(tip, {
+      opacity: 40,
+      focusMask: mask,
+      selection: { x: 10, y: 15, w: 70, h: 26 },
+    })
+    assert.ok(
+      limited.some((v) => v),
+      tip.name,
+    )
+    for (let i = 3; i < limited.length; i += 4)
+      if (limited[i]) {
+        const n = (i - 3) / 4
+        assert.ok(
+          limited[i] <= 102 &&
+            n % 96 >= 10 &&
+            n % 96 < 55 &&
+            n / 96 >= 15 &&
+            n / 96 < 41,
+          tip.name,
+        )
+      }
+    const patch = s.patch(),
+      saved = d.slice()
+    swap(patch)
+    assert.ok(d.every((v) => v === 0))
+    swap(patch)
+    assert.deepEqual(d, saved)
+  }
+  assert.equal(signatures.size, 10)
+})
+test('spacing follows drag distance for stitch and particle brushes', () => {
+  for (const name of ['Stitch', 'Rain', 'Leaks', 'Fracture']) {
+    const tip = tips.find((t) => t.name === name)
+    assert.deepEqual(draw(tip)[0], draw(tip, {}, true)[0], name)
+  }
+})

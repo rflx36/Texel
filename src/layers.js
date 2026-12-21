@@ -17,11 +17,21 @@ export function layer(
     locked: false,
   }
 }
+export function neutralColor(index, creator) {
+  return index === 0 && creator ? '#000000' : defaults[index]
+}
 export function solid(w, h, index, creator = true) {
   const pixels = new Uint8ClampedArray(w * h * 4)
-  const [r, g, b] = index === 0 && creator ? [0, 0, 0] : rgb(defaults[index])
+  const [r, g, b] = rgb(neutralColor(index, creator))
   new Uint32Array(pixels.buffer).fill((255 << 24) | (b << 16) | (g << 8) | r)
   return pixels
+}
+export function resetMap(project, map) {
+  const { w, h } = project.maps[0]
+  const pixels = solid(w, h, map.index, !!project.creator)
+  const base = layer('Background', pixels, pixels.slice())
+  // Keep the canvas and texture bound to the material. Undo owns the old stack.
+  Object.assign(map, { w, h, layers: [base], active: base.id })
 }
 export function compose(m, part) {
   const { w, h, layers, merged } = m

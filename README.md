@@ -14,8 +14,16 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 2. **Set UV** reuses existing pixels. Click one pixel or drag across the desired rectangle. Faces sharing the same region reflect the same paint. This changes the mapping without copying pixels.
 3. **UV** opens the 3D and texture views side by side. Select a face in either view, drag its polygon, drag a corner, edit its pixel bounds or rotate and flip the UVs. Unassign frees the area without clearing its pixels. Return to **Split** to paint.
 4. A model-only atlas allocates from the top left and doubles when another patch won't fit, up to 4096 × 4096. The editor copies existing pixels at their original scale and adjusts UVs. Imported maps keep their dimensions when new faces are added.
-5. **Optimize layout** moves mapped regions on every layer, keeping overlapping references together. Layout preserves the current canvas dimensions. **Optimize size** tries square power-of-two atlases from 8 × 8 up to 4096 × 4096, packing the regions without resampling paint. For instance, 3,000 occupied pixels fit in 64 × 64 when the patches can be arranged within those bounds. Wider or awkwardly shaped patches may require a larger square. Packing requires equal map sizes and UVs inside the atlas. Save first if you need unreferenced artwork or padding. Packing may discard it.
+5. **Optimize size** counts the distinct texels touched by mapped UV triangles, including partially covered pixels. Shared texels count once and empty gaps are available for packing. It starts with the smallest power-of-two square that has enough pixels, from 8 × 8 through 4096 × 4096. For example, 3,000 texels need at least 64 × 64. The packer places UV groups one at a time into the first available space from the top left. It tries other orders before doubling the size. **Optimize layout** uses the same placement at the current resolution. Both commands preserve shared references and move all layers without resampling. Check the preview before confirming. Long or awkward shapes can require a larger square than the area minimum. Packing requires equal map sizes and UVs inside the atlas. Save first if you need unreferenced artwork or padding.
 6. Use the sun icon to isolate the active map. Right drag orbits, middle drag pans and scrolling zooms. The wireframe button shows mapped polygon edges.
+
+## SimpleDiffuse and brush presets
+
+Press **D** or click **SimpleDiffuse** above Layers. Pick the foreground color, opacity and a target. **Model** fills every face with one click on **Apply to model**. **Mesh** fills faces connected by shared edges. **Face** fills a single polygon. Click a target in 3D, click a mapped pixel in 2D, or use the button for the current selection. Scope determines the fill, including when a marquee is active.
+
+Each application adds a separate Base Color layer. Missing UVs use the current automatic density or manual size. When a target shares pixels with other faces, Texel copies the shared area across all maps and layers to isolate the target. The atlas can grow up to 4096 × 4096. Match map sizes first if growth or separation is required. Undo reverses the fill, UV edits and resizing together.
+
+Press **B** and open the preset button above Round and Square. The library previews marks from the same brush engine used in both views. Choose **Basic Hard** or **Basic Soft**, try **Dirt**, **Mold** or **Grunge** in Surface, or follow a path with **Dynamic Stroke** or **Stitch**. Under Particles, **Leaks**, **Rain** and **Fracture** generate trails in texture coordinates. Their direction follows the texture on each UV island. Adjust size, hardness and opacity in Brush settings. Texel remembers those controls separately for each tip in the local session.
 
 ## Color and layers
 
@@ -24,6 +32,10 @@ With Brush active, hold Alt (Option on Mac) and drag in the texture or over a ma
 The right side has two independent, scrollable panels. Tools or UV controls appear beside Focus and Layers. Click the layer thumbnail to select it or click the name to rename it. Enter or clicking away saves a name. Escape cancels.
 
 Every map has its own layer stack. Use **Layers** to add, duplicate, reorder, lock, hide, merge down or delete. Choose Normal, Multiply, Screen or Overlay and set layer opacity. Both views paint on the selected layer. The eyedropper and magic wand sample the visible composite.
+
+Select a texture tab and choose **Remove map** below Layers. Confirm to replace the entire stack with one editable background at the Base Color resolution. Metallic resets to black (#000000), Normal to flat (#8080FF), Roughness to #BFBFBF and Base Color to #BFC0C0 (black in model-only projects). UVs and other maps stay unchanged. Undo restores the original layers and dimensions.
+
+If map sizes differ, **UV → Texture atlas** lists the mismatches. Remove each unwanted map there to enable both optimization buttons once the sizes match and a face is assigned.
 
 **Magic wand** selects similar pixels. Tolerance sets the maximum difference per RGBA channel. Turn off contiguous mode for disconnected matches. Shift-click adds and Alt-click subtracts. Feather softens the mask in pixels and adjusts the existing selection. Switch to a paint tool to use the selection.
 
@@ -49,6 +61,7 @@ Export individual flattened PNGs or all four in a ZIP. Export the static OBJ sep
 
 | Shortcut | Action |
 | --- | --- |
+| D | SimpleDiffuse color layer for the model, connected mesh or face |
 | B | Brush with square or round tip, hardness, opacity and optional center-to-edge gradient |
 | E | Restore pixels from import or erase to transparency |
 | [ and ] | Decrease or increase tip size in pixels |
@@ -77,7 +90,7 @@ The color controls show recent colors, common swatches, distinct visible RGB val
 
 The normal picker uses tangent-space positive Y up. Painted normals are renormalized. Roughness and metallic are grayscale. Each map remembers its two gradient values and gradient brush toggle. Only the base-color alpha cuts out the visible mesh.
 
-The app uses one shared material and the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. Shared or mirrored UVs repeat the same edits, including on Rattlejaw. On a new atlas, 3D brush dabs are clipped to the face’s UV bounds. Painting in 2D or on imported maps can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
+The app uses one shared material and the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. Ordinary brush strokes on shared or mirrored UVs repeat the same edits, including on Rattlejaw. On a new atlas, 3D brush dabs are clipped to the face’s UV bounds. Painting in 2D or on imported maps can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
 
 ## Development
 

@@ -3,7 +3,8 @@ import { syncUV } from './atlas.js'
 import { layer } from './layers.js'
 
 export function capture(project, map, type) {
-  const maps = type === 'atlas' ? project.maps : type === 'layer' ? [map] : []
+  const single = type === 'layer' || type === 'reset'
+  const maps = type === 'atlas' ? project.maps : single ? [map] : []
   return {
     stacks: maps.map(({ index, layers, w, h, active }) => ({
       index,
@@ -12,7 +13,7 @@ export function capture(project, map, type) {
       h,
       active,
     })),
-    points: type === 'layer' ? null : project.faces.map((f) => f.points),
+    points: single ? null : project.faces.map((f) => f.points),
   }
 }
 export function applySnapshot(project, before) {

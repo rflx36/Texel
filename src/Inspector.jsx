@@ -10,6 +10,7 @@ import {
 import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
 import { Icon } from './views'
+import { BrushButton } from './BrushLibrary'
 
 function hsv(c) {
   let [r, g, b] = rgb(c).map((x) => x / 255),
@@ -317,6 +318,9 @@ function Values({ index, value, set }) {
   }
 }
 export default function Inspector({
+  openBrushes,
+  diffuse,
+  face,
   tool,
   cfg,
   update,
@@ -357,6 +361,25 @@ export default function Inspector({
         </button>
         {fold.tools && (
           <div className="mt-3">
+            {tool === 'Brush' && <BrushButton name={cfg.tip} open={openBrushes} />}
+            {tool === 'SimpleDiffuse' && (
+              <>
+                <Choice choices={['Model','Mesh','Face']} selected={cfg.scope || 'Model'}
+                  set={(scope) => update({scope})}/>
+                <p className="mt-3">
+                  {cfg.scope === 'Mesh' ? 'Click a connected mesh to fill it.' :
+                  cfg.scope === 'Face' ? 'Click a face to fill it.' : 'Fill the entire model with the foreground color.'}
+                  {' '}Creates a Base Color layer and maps missing faces using your UV settings.
+                </p>
+                <Button className="w-full mt-3" size="sm" disabled={!!cfg.scope && cfg.scope !== 'Model' && !face}
+                  onClick={()=>diffuse(face)}>
+                  <i className="diffuse-swatch" style={{background:cfg.color}} />
+                  {cfg.scope === 'Mesh' ? 'Apply to selected mesh' :
+                   cfg.scope === 'Face' ? (face ? 'Apply to face '+(face.id+1) : 'Pick a face') :
+                   'Apply to model'}
+                </Button>
+              </>
+            )}
             {['Brush', 'Eraser'].includes(tool) && (
               <>
                 <Choice
@@ -439,7 +462,7 @@ export default function Inspector({
                 set={(gradient) => update({ gradient })}
               />
             )}
-            {['Brush', 'Eraser', 'Gradient', 'Fill'].includes(tool) && (
+            {['Brush', 'Eraser', 'Gradient', 'Fill', 'SimpleDiffuse'].includes(tool) && (
               <Range
                 label="Opacity"
                 value={cfg.opacity}

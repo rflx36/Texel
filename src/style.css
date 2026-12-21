@@ -1422,7 +1422,7 @@ input[type='checkbox'] {
 .layerbar .layer .truncate {
   font-size: 12px;
 }
-.layerbar .layers {
+.layerbar section:last-child {
   border-bottom: 0;
 }
 .layerbar .layer canvas {
@@ -1589,4 +1589,83 @@ input[type='checkbox'] {
   .rightbars .spectrum {
     max-width: 225px;
   }
+}
+
+/* Brush library */
+.tip-trigger, .diffuse-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 7px 10px;
+  border: 1px solid #3b3d44;
+  border-radius: 8px;
+  background: #25262c;
+}
+.tip-trigger {
+  margin-bottom: 10px;
+  padding: 6px 9px 6px 6px;
+}
+.tip-trigger:hover, .diffuse-link:hover, .tip-card:hover {
+  background: #303138;
+  border-color: #64666d;
+}
+.tip-mini {
+  background: #15161a;
+  border-radius: 4px;
+  width: 65px;
+  height: 26px;
+}
+.tip-trigger svg { margin-left: auto; color: var(--color-muted); }
+.modal:has(.tip-list) { width: min(696px, 94vw); }
+.tip-filter { margin: 18px 0 14px; overflow-x: auto; }
+.tip-list {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 9px;
+}
+.tip-card {
+  display: block;
+  color: #e0e2eb;
+  background: #23242a;
+  border-radius: 9px;
+  border: 1px solid #393b42;
+  overflow: hidden;
+}
+.tip-sample { width: 100%; background: #15161a; }
+.tip-card span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.tip-card[aria-pressed=true] {
+  background: #2a3820;
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.tip-description {
+  padding: 15px 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.tip-description strong { margin-right: 5px; color: #eee; }
+.diffuse-link { padding: 10px 12px; }
+.diffuse-link svg { color: var(--color-primary); }
+.diffuse-link span { margin-left: auto; font-weight: 400; color: var(--color-muted); }
+.diffuse-entry { padding: 12px 12px 0; }
+.diffuse-entry kbd { font-size: 11px; opacity: .8; }
+.diffuse-swatch {
+  height: 14px;
+  width: 14px;
+  border-radius: 3px;
+  border: 1px solid #1116;
+}
+@media (max-width: 620px) {
+ .tip-list {grid-template-columns: repeat(2,minmax(0,1fr));}
+ .diffuse-link span {display: none;}
 }

@@ -23,7 +23,7 @@ import { Button } from './components/ui/button'
 import { Icon } from './views'
 import { Range } from './Inspector'
 import { box, remap, bounds, faceSize } from './atlas'
-import { clamp } from './paint'
+import { clamp, names } from './paint'
 
 function Thumbnail({ layer, map, version }) {
   const ref = useRef()
@@ -343,10 +343,13 @@ export function UVPanel({
   setting,
   modify,
   pack,
+  askRemove,
   ...props
 }) {
   const b = face?.points && box(face.points),
     { w, h } = project.maps[0]
+  const mismatched = project.maps.filter((m) => m.w !== w || m.h !== h)
+  const canPack = project.assigned > 0 && mismatched.length === 0
   function adjust(k, value) {
     const next = { ...b, [k]: Math.round(value) }
     next.w = clamp(next.w, 1, w)
@@ -466,11 +469,25 @@ export function UVPanel({
             {w} × {h} px
           </span>
         </div>
+        {mismatched.length > 0 && (
+          <div className="mb-3">
+            <p>To optimize, match these maps to Base Color ({w} × {h} px).
+              Removing a map replaces it with its neutral default.</p>
+            {mismatched.map((m) => (
+              <Button key={m.index} variant="outline" size="sm"
+                className="w-full mt-2 justify-between"
+                onClick={() => askRemove(m)}>
+                <span>Remove {names[m.index]}</span>
+                <span className="muted">{m.w} × {m.h}</span>
+              </Button>
+            ))}
+          </div>
+        )}
         <Button
           className="w-full"
           variant="outline"
           onClick={() => pack('pack')}
-          disabled={!project.assigned}
+          disabled={!canPack}
         >
           <Grid2X2 />
           Optimize layout
@@ -479,14 +496,14 @@ export function UVPanel({
           className="w-full mt-2"
           variant="outline"
           onClick={() => pack('shrink')}
-          disabled={!project.assigned}
+          disabled={!canPack}
         >
           <Minimize2 />
           Optimize size
         </Button>
         <p className="mt-3">
-          Layout keeps the current size. Optimize size packs into a square
-          starting at 8 × 8 and doubling until the UVs fit.
+          Layout keeps the current size. Optimize size counts used texels,
+          then packs UVs into a power-of-two square starting at 8 × 8.
         </p>
       </section>
     </>
