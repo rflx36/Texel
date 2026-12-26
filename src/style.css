@@ -1700,3 +1700,37 @@ input[type='checkbox'] {
   background: repeating-conic-gradient(#35363b 0 25%, #424349 0 50%) 0/16px 16px;
   image-rendering: pixelated;
 }
+
+.ref-board { position:absolute; inset:0; pointer-events:none; }
+.ref-empty, .ref-image, .ref-actions { position:absolute; pointer-events:auto; touch-action:none; }
+.ref-empty {
+  border:1.5px dashed #64656e;
+  border-radius:10px;
+  background:#20212699;
+  color:#9697a3;
+  display:grid;
+  place-items:center;
+}
+.ref-empty svg { width:32px; height:32px; padding:5px; stroke-width:1.5; pointer-events:all; }
+.ref-empty:hover, .ref-empty.chosen { color:var(--color-primary); border-color:currentColor; background:#ffb3c50d; }
+.ref-image { max-width:none; user-select:none; cursor:pointer; box-shadow:0 2px 8px #0006; outline:1px solid #ffffff30; }
+.ref-image.chosen { outline:2px solid var(--color-primary); z-index:1; }
+.ref-image.moving { cursor:grab; }
+.ref-image.moving:active { cursor:grabbing; }
+.ref-image.picking { cursor:crosshair; }
+.ref-actions {
+  transform:translateX(-50%);
+  z-index:2;
+  display:flex;
+  padding:3px;
+  background:#1b1c20;
+  border:1px solid #45454c;
+  border-radius:9px;
+  box-shadow:0 4px 14px #0006;
+}
+.ref-actions button { display:grid; place-items:center; width:28px; height:27px; border-radius:5px; color:#c4c4cf; }
+.ref-actions svg { width:15px; height:15px; }
+.ref-actions button:hover { background:#36373c; color:white; }
+.ref-actions button[aria-pressed=true] { background:#ffb3c524; color:var(--color-primary); }
+.ref-actions output { display:flex; align-items:center; gap:5px; padding:0 5px; font:11px monospace; }
+.ref-actions output i { display:block; width:14px; height:14px; border-radius:3px; border:1px solid #ffffff40; }

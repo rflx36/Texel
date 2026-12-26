@@ -36,6 +36,14 @@ Press **B** and open the preset button above Round and Square. The library previ
 
 For Surface, Dynamic and Particle brushes, a sample below the preset button shows a stroke with your current settings. Hover over the texture or a mapped surface to preview the first dab in both views. Moving away clears it. The first click uses the same random pattern you saw. Selections, focus, layer opacity and blending all affect the preview. Basic Hard and Basic Soft keep their outline cursors.
 
+## Reference images
+
+In Split or 2D view, paste an image with Ctrl+V to fill the next empty slot. To target the left, right or bottom slot, click inside its dashed border before pasting. Click the plus to browse or drop an image onto a slot.
+
+Pan or zoom the texture to move and scale all three references with it. **Fit texture** restores the board view. Select an image to show its toolbar. Enable **Move** to drag it, scroll to resize, or use the minus and plus buttons. **Reset** returns it to its slot. Choose **Pick color** and click or drag over the reference to sample the original pixels. Click outside or press Escape to deselect. The image icon by Fit texture hides or shows all three slots.
+
+References and their positions are part of local session recovery. They do not enter paint layers, texture exports or shared .texel files.
+
 ## Color and layers
 
 With Brush active, hold Alt (Option on Mac) and drag in the texture or over a mapped surface. The top half of the ring shows the current pixel, the bottom half shows the starting foreground, and the label shows the hex code. Release Alt to return to the brush. Sampling uses the visible map before lighting. The final sample joins Recent. Use the square picker for saturation and brightness and the vertical rainbow for hue. Click a suggested shade to move along the same ramp. Choosing another base color generates a new ramp.

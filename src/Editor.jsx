@@ -57,7 +57,7 @@ import {
 } from './atlas'
 import { planAtlas } from './packing'
 import { wand, soften } from './selection'
-import { clamp } from './paint'
+import { clamp, rgb, normalize } from './paint'
 import { exportMaps, exportMesh, saveProject } from './project'
 const tools = [
   ['Brush', Brush, 'B'],
@@ -123,6 +123,7 @@ function BakeProgress({ task }) {
 }
 export default function Editor({ logo, keys, project, close, help }) {
   const ui = project.restored?.ui ?? {}
+  const [references, setReferences] = useState(ui.references ?? [null, null, null])
   const [index, setIndex] = useState(ui.index ?? 0),
     [tool, pickTool] = useState(ui.tool ?? 'Brush'),
     [view, setView] = useState(ui.view ?? 'Split')
@@ -329,6 +330,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     hist,
     gesture,
     {
+      references,
       index,
       tool,
       view,
@@ -1026,6 +1028,14 @@ export default function Editor({ logo, keys, project, close, help }) {
     }
   })
   const paint = {
+    references, setReferences, flash, blocked: !!dialog || !!help || busy,
+    sampleReference(value) {
+      const c = index > 1 ? gray(rgb(value)[0]) : index === 1 ? hex(normalize(new Uint8ClampedArray(rgb(value)))) : value
+      // Sampling changes the foreground without recoloring an editable material.
+      if (editingFill) setDraftFill(true)
+      choose((s) => s.map((pair,i) => i === index ? [c,pair[1]] : pair))
+      record(c)
+    },
     stamp,
     map,
     cfg,

@@ -20,6 +20,7 @@ import { Button } from './components/ui/button'
 import { clamp } from './paint'
 import { setFocusGroups } from './atlas'
 import { boundary } from './focus'
+import References from './References'
 
 export function Icon({ label, icon: Icon, active, children, ...props }) {
   return (
@@ -549,15 +550,19 @@ export function TextureView({ project, paint, change, tool }) {
     ctx.putImageData(image, 0, 0)
     return a
   }, [region, paint.visibility])
+  const [showRefs, toggleRefs] = useState(nav.showRefs ?? true)
+  const refs = !paint.uv && showRefs
+  const size = refs ? Math.max(30, Math.min(150,area[0]*.16,(area[1]-112)*.26)) : 0
+  const reserve = refs ? size+12 : 0
   const fit = Math.max(
       0.001,
-      Math.min((area[0] - 56) / map.w, (area[1] - 112) / map.h),
+      Math.min((area[0] - (refs ? 2*size+36 : 56)) / map.w, (area[1] - 112 - reserve) / map.h),
     ),
     scale = fit * view.z
   const width = map.w * scale,
     height = map.h * scale,
     left = (area[0] - width) / 2 + view.x,
-    top = (area[1] - height) / 2 + view.y
+    top = (area[1] - reserve - height) / 2 + view.y
   useLayoutEffect(() => {
     const ob = new ResizeObserver(([e]) =>
       setArea([e.contentRect.width, e.contentRect.height]),
@@ -583,7 +588,8 @@ export function TextureView({ project, paint, change, tool }) {
   useLayoutEffect(() => {
     nav.texture = view
     nav.wire = wire
-  }, [view, wire, nav])
+    nav.showRefs = showRefs
+  }, [view, wire, nav, showRefs])
   function zoom(f, x = 0, y = 0) {
     set((v) => {
       let z = clamp(v.z * f, 0.25, 80)
@@ -621,29 +627,42 @@ export function TextureView({ project, paint, change, tool }) {
       }
   }
   const events = paint.events(pick, false)
+  const surface = useRef()
+  function startPan(e) {
+    events.onPointerLeave()
+    drag.current = { x: e.clientX - view.x, y: e.clientY - view.y }
+    surface.current.setPointerCapture(e.pointerId)
+  }
   return (
     <div
       className="view texview"
       ref={ref}
+      onPointerDownCapture={(e) => {
+        if (e.target.closest('.ref-image,.ref-empty') && (e.button === 1 || tool === 'Hand')) {
+          e.preventDefault()
+          e.stopPropagation()
+          startPan(e)
+        }
+      }}
       onContextMenu={(e) => e.preventDefault()}
       onWheel={(e) => {
+        if (e.target.closest('.ref-actions')) return
         events.onPointerLeave()
         const b = ref.current.getBoundingClientRect()
         zoom(
           Math.exp(-e.deltaY * 0.0016),
           e.clientX - b.left - area[0] / 2,
-          e.clientY - b.top - area[1] / 2,
+          e.clientY - b.top - (area[1] - reserve) / 2,
         )
       }}
     >
       <div
         className="surface absolute inset-0"
+        ref={surface}
         style={{ cursor: pointer(tool) }}
         onPointerDown={(e) => {
           if (e.button !== 0 || tool === 'Hand') {
-            events.onPointerLeave()
-            drag.current = { x: e.clientX - view.x, y: e.clientY - view.y }
-            e.currentTarget.setPointerCapture(e.pointerId)
+            startPan(e)
           } else events.onPointerDown(e)
         }}
         onPointerMove={(e) => {
@@ -784,12 +803,15 @@ export function TextureView({ project, paint, change, tool }) {
           />
         )}
       </div>
+      {refs && <References area={area} size={size} fitWidth={map.w*fit} fitHeight={map.h*fit} paint={paint} view={view} />}
       <div className="viewhead">
         <div className="viewtag">
           <ImageIcon />
           {paint.uv ? 'UV editor' : '2D texture'}
         </div>
         <div className="floatbar">
+          {!paint.uv && <Icon label="Show references" active={showRefs} icon={ImageIcon}
+            onClick={() => toggleRefs(!showRefs)} />}
           <Icon
             label="UV wireframe"
             active={lines}

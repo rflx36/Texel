@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 // Render the real editor and texture event handlers. Only rasterization and
 // project file I/O are stubbed. The WebGL view can run without a GPU here.
-test('Alt temporarily picks with a live comparison ring and returns to Brush without a stroke', async () => {
+test('Alt sampling and reference images change color without painting', async () => {
   const dom = new JSDOM('<body><main></main></body>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -29,7 +29,12 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
     globalThis[name] = window[name]
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = class {
-    observe() {}
+    constructor(callback) {
+      this.callback = callback
+    }
+    observe() {
+      this.callback([{ contentRect: { width: 720, height: 640 } }])
+    }
     disconnect() {}
   }
   const canvas = window.HTMLCanvasElement.prototype
@@ -39,6 +44,9 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
           putImageData() {},
           clearRect() {},
           drawImage() {},
+          getImageData() {
+            return { data: [17, 34, 51, 255] }
+          },
           fillRect() {},
           createLinearGradient() {
             return { addColorStop() {} }
@@ -104,7 +112,9 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
   }
   const { mount, act } = await import(
     'data:text/javascript;base64,' +
-      Buffer.from(result.outputFiles[0].text + '\n//# sourceURL=editor-test.mjs').toString('base64')
+      Buffer.from(
+        result.outputFiles[0].text + '\n//# sourceURL=editor-test.mjs',
+      ).toString('base64')
   )
   const data = new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255])
   const layer = {
@@ -189,6 +199,132 @@ test('Alt temporarily picks with a live comparison ring and returns to Brush wit
     await mouse('pointerup', 20)
     assert.equal(color(), '#0000FF')
     assert.ok(el('[aria-label="Undo (Ctrl Z)"]').disabled)
+    const all = (s) => [...document.querySelectorAll(s)]
+    assert.equal(all('.ref-empty').length, 3)
+    const slots = all('.ref-empty')
+    assert.ok(parseFloat(slots[0].style.left) < parseFloat(slots[1].style.left))
+    assert.ok(parseFloat(slots[2].style.top) > parseFloat(slots[0].style.top))
+    globalThis.FileReader = class {
+      readAsDataURL(file) {
+        this.result = file.url
+        this.onload()
+      }
+    }
+    globalThis.Image = class {
+      naturalWidth = 100
+      naturalHeight = 50
+      set src(v) {
+        this.onload()
+      }
+    }
+    async function paste(id) {
+      const e = new window.Event('paste', { bubbles: true, cancelable: true })
+      e.clipboardData = {
+        files: [{ type: 'image/png', url: 'data:image/png;base64,' + id }],
+      }
+      await act(async () => {
+        document.body.dispatchEvent(e)
+      })
+      assert.ok(e.defaultPrevented)
+    }
+    await act(() => slots[2].focus())
+    await paste('BB')
+    assert.equal(el('.ref-image').alt, 'Bottom reference')
+    await paste('AA')
+    await paste('CC')
+    assert.equal(all('.ref-image').length, 3)
+    assert.equal(all('.ref-empty').length, 0)
+    const image = el('.ref-image')
+    Object.defineProperty(image, 'naturalWidth', { value: 100 })
+    Object.defineProperty(image, 'naturalHeight', { value: 50 })
+    image.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 50,
+    })
+    const point = (type, x) =>
+      act(() => {
+        image.dispatchEvent(
+          new window.MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: 25,
+          }),
+        )
+      })
+    const click = (label) =>
+      act(() => el('[aria-label="' + label + '"]').click())
+    const left = image.style.left,
+      width = image.style.width
+    await point('pointerdown', 10)
+    await point('pointermove', 30)
+    await point('pointerup', 30)
+    assert.equal(image.style.left, left)
+    await act(() =>
+      image.dispatchEvent(
+        new window.WheelEvent('wheel', { deltaY: -120, bubbles: true }),
+      ),
+    )
+    const sheet = el('.sheet')
+    const relative = () =>
+      all('.ref-image').map((img) =>
+        ['left', 'top', 'width', 'height'].map((k) =>
+          (
+            (parseFloat(img.style[k]) -
+              (k === 'left' || k === 'top' ? parseFloat(sheet.style[k]) : 0)) /
+            parseFloat(sheet.style.width)
+          ).toFixed(6),
+        ),
+      )
+    assert.ok(parseFloat(image.style.width) > parseFloat(width))
+    const zoomed = relative()
+    await click('Fit texture')
+    assert.deepEqual(relative(), zoomed)
+    assert.equal(image.style.width, width)
+    assert.equal(el('[aria-label="Scale up"]'), null)
+    await click('Move reference')
+    await point('pointerdown', 10)
+    await point('pointermove', 50)
+    await point('pointerup', 50)
+    assert.notEqual(image.style.left, left)
+    await click('Scale up')
+    assert.ok(parseFloat(image.style.width) > parseFloat(width))
+    const adjusted = relative()
+    await click('Zoom in')
+    assert.deepEqual(relative(), adjusted)
+    const beforePan = parseFloat(image.style.left)
+    for (const [type, x] of [
+      ['pointerdown', 10],
+      ['pointermove', 40],
+      ['pointerup', 40],
+    ]) {
+      await act(() =>
+        surface.dispatchEvent(
+          new window.MouseEvent(type, {
+            bubbles: true,
+            button: 1,
+            clientX: x,
+            clientY: 30,
+          }),
+        ),
+      )
+    }
+    assert.ok(Math.abs(parseFloat(image.style.left) - beforePan - 30) < 0.001)
+    assert.deepEqual(relative(), adjusted)
+    await click('Pick reference color')
+    const moved = image.style.left
+    await point('pointerdown', 40)
+    await point('pointermove', 70)
+    await point('pointerup', 70)
+    assert.equal(image.style.left, moved)
+    assert.equal(color(), '#112233')
+    assert.deepEqual([...map.data], [255, 0, 0, 255, 0, 0, 255, 255])
+    assert.ok(el('[aria-label="Undo (Ctrl Z)"]').disabled)
+    await click('Remove reference')
+    assert.equal(all('.ref-image').length, 2)
+    assert.equal(all('.ref-empty').length, 1)
   } finally {
     if (root) await act(() => root.unmount())
     window.close()
