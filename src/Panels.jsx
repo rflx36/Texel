@@ -71,7 +71,7 @@ export function FocusPanel({
                   {
                     Face: 'Single polygon',
                     Mesh: 'Connected faces',
-                    Object: 'All faces in this FBX mesh object',
+                    Object: 'All faces in this mesh object',
                   }[t]
                 }
               >
@@ -280,7 +280,7 @@ export function PatchSize({ patch, setPatch, face, project }) {
               onChange={(e) => set('units', e.target.value)}
             >
               <option value="studs">Roblox studs</option>
-              <option value="fbx">FBX units</option>
+              <option value="fbx">{project.format === 'glb' ? 'GLB meters' : 'FBX units'}</option>
             </select>
             {patch.units === 'studs' ? (
               <label>

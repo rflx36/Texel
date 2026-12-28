@@ -35,7 +35,7 @@ export function setupFaces(project, topology = false) {
         start,
         vertices,
         corners,
-        points: points?.some(([x, y]) => x || y !== h) ? points : null,
+        points: project.format === 'glb' || points?.some(([x, y]) => x || y !== h) ? points : null,
       }
       polygons.push(face)
     }
@@ -47,7 +47,7 @@ export function setupFaces(project, topology = false) {
         mesh.faceLookup[(face.slots?.[i] ?? face.start + i) / 3] = face
     }
     if (mesh.faceLookup.length * 3 !== position.count)
-      throw Error('Incomplete polygon data in FBX.')
+      throw Error('Incomplete model polygon data.')
   }
   project.faces = faces
   syncUV(project)

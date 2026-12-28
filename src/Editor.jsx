@@ -267,7 +267,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       mode: 'Auto',
       density: 10,
       studs: 4,
-      units: 'studs',
+      units: project.format === 'glb' ? 'fbx' : 'studs',
       w: 4,
       h: 4,
       tint: '#fb91ae',
@@ -361,6 +361,8 @@ export default function Editor({ logo, keys, project, close, help }) {
     finish,
   )
   useEffect(() => {
+    if (!project.restored && project.textureSets > 1)
+      flash(project.textureSets + ' GLB texture sets combined into one atlas')
     project.restored = null
     return () => clearTimeout(timer.current)
   }, [project])
@@ -1088,7 +1090,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           aria-label="New project"
         >
           <FolderOpen />
-          <span className="filename">{project.name}.fbx</span>
+          <span className="filename">{project.name}.{project.format || 'fbx'}</span>
         </Button>
         <div className="sep" />
         <div className="flex">

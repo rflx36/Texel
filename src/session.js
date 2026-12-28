@@ -36,7 +36,7 @@ export function swapSnapshot(project, item) {
 // History layers can share their pixel arrays with the current stack. Store
 // references once so undoing a brush stroke updates both after restoration.
 export function encodeSession(project, history, ui) {
-  const files = { fbx: new Uint8Array(project.buffer) },
+  const files = { [project.format || 'fbx']: new Uint8Array(project.buffer) },
     refs = new Map(),
     shapes = [],
     ids = new Map()
@@ -101,7 +101,7 @@ export async function decodeSession(bytes, openProject) {
   )
   if (state.format !== 1) throw Error('Unknown session format')
   const project = await openProject({
-    model: new Blob([files.fbx]),
+    model: new Blob([files.glb ?? files.fbx]),
     images: [null, null, null, null],
     name: state.name,
     topology: state.topology ?? false,

@@ -4,6 +4,7 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 
 ## Start a project
 
+- **GLB** opens directly in paint mode. Drop a self-contained GLB to use its existing UVs and embedded Base Color, Normal, Roughness and Metallic maps. Packed roughness and metallic channels become separate editable grayscale maps. Supply named image files alongside the GLB to override individual maps. Try the small indexed model in `test/Embedded-Quad.glb`.
 - **FBX only** starts a new 8 × 8 black atlas with all faces unassigned, even if the model already has UVs. Try **Try blank atlas** for a demo. The included `test/NoUV-Cube.fbx` is a small test model.
 - **FBX with images** uses the existing first UV set and keeps each image's resolution. Drop up to four PNG, JPEG or WebP files. Review the slots before painting. Missing maps get neutral values.
 - **Open sample** loads Rattlejaw with four maps. **Import files** also opens a single saved .texel project.
@@ -22,7 +23,7 @@ Open **Texel.html** in a desktop browser with WebGL 2. No installation, account,
 
 Press **D** or click **SimpleDiffuse** above Layers. Pick the foreground color, opacity and a target. **Model** fills every face with one click on **Apply to model**. **Mesh** fills faces connected by shared edges. **Face** fills a single polygon. Click a target in 3D, click a mapped pixel in 2D, or use the button for the current selection. Scope determines the fill, including when a marquee is active.
 
-New FBX imports combine coplanar polygons sharing an edge into one UV, preserving existing UV seams when loading maps. Select a combined UV to see the original triangles as dashed lines. Move it as a unit or resize it using the bounds fields. Old sessions and projects keep their original face numbering for compatibility.
+New FBX and GLB imports combine coplanar polygons sharing an edge into one UV, preserving existing UV seams when loading maps. Select a combined UV to see the original triangles as dashed lines. Move it as a unit or resize it using the bounds fields. Old sessions and projects keep their original face numbering for compatibility.
 
 Focus and texture selections constrain new SimpleDiffuse fills. With both active, only the intersection is filled. A texture selection requires mapped pixels and respects feathering.
 
@@ -65,7 +66,7 @@ If map sizes differ, **UV → Texture atlas** lists the mismatches. Remove each 
 
 ## Focus
 
-Hover over a face or mapped texture pixel and press **F**, or use the **Focus** button. If there is no current target, click a face in either view. **Face** targets a single polygon, **Mesh** follows connected faces sharing edges, and **Object** targets the entire imported FBX mesh object. Use **Pick again** to retarget or press **F** again to release focus.
+Hover over a face or mapped texture pixel and press **F**, or use the **Focus** button. If there is no current target, click a face in either view. **Face** targets a single polygon, **Mesh** follows connected faces sharing edges, and **Object** targets the entire imported mesh object. Use **Pick again** to retarget or press **F** again to release focus.
 
 **Others** controls visibility outside focus from 0% to 100% and starts at 50%. The dashed texture outline shows the pixels that can be painted. A marquee or wand selection further limits painting. Overlapping UVs still share texture pixels. The visibility effect and outline are preview-only.
 
@@ -77,7 +78,7 @@ Compact checkpoints use localStorage. Larger checkpoints use IndexedDB. Local fi
 
 ## Save and export
 
-Save a **.texel** project to keep the source FBX, UVs, map layers and restore pixels. Reopen it using Import files. Save before closing or refreshing. Undo history, tool settings and selections are included in local recovery only. The original files remain unchanged.
+Save a **.texel** project to keep the source FBX or GLB, UVs, map layers and restore pixels. Reopen it using Import files. Save before closing or refreshing. Undo history, tool settings and selections are included in local recovery only. The original files remain unchanged.
 
 Export used maps as individual flattened PNGs or in a ZIP. Choose **Export model (.glb)** to bundle the mesh, edited UVs and used maps in one file. GLB combines roughness and metallic in the green and blue channels. Fully transparent maps and maps filled entirely with their neutral default are omitted. Uniform custom colors still export. The ZIP button is disabled when every map is empty. Editable projects keep every map. Export the static OBJ separately for edited UVs and apply the PNGs in your target application. Finish assigning all faces first. The OBJ omits rigs, animation and material files. The gray unmapped preview is editor-only.
 
@@ -114,7 +115,7 @@ The color controls show recent colors, common swatches, distinct visible RGB val
 
 The normal picker uses tangent-space positive Y up. Painted normals are renormalized. Roughness and metallic are grayscale. Each map remembers its two gradient values and gradient brush toggle. Only the base-color alpha cuts out the visible mesh.
 
-The app uses one shared material and the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. Ordinary brush strokes on shared or mirrored UVs repeat the same edits, including on Rattlejaw. On a new atlas, 3D brush dabs are clipped to the face’s UV bounds. Painting in 2D or on imported maps can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
+Texel uses one shared material. GLBs with one texture set retain their UV layout. Distinct material sets are tiled in a shared atlas, adjusting normalized UV coordinates to each tile. Each material needs a common UV set and transform across its paint channels. Tiled UVs spanning multiple material sets, instancing, Draco and KTX2 are unsupported. FBX uses the first UV set. It edits PNG, JPEG and WebP images up to 4096 pixels per side as 8-bit RGBA. It ignores external and embedded FBX materials. It previews the mesh in its initial pose. Ordinary brush strokes on shared or mirrored UVs repeat the same edits, including on Rattlejaw. On a new atlas, 3D brush dabs are clipped to the face’s UV bounds. Painting in 2D or on imported maps can cross neighboring islands. Use a marquee and a smaller brush for tightly packed features.
 
 ## Development
 

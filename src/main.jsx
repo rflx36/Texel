@@ -121,12 +121,13 @@ function Start({ start }) {
     const input = picker.current
     input.accept =
       i === -2
-        ? '.fbx'
-        : (i === -1 ? '.fbx,.texel,' : '') + '.png,.jpg,.jpeg,.webp'
+        ? '.fbx,.glb'
+        : (i === -1 ? '.fbx,.glb,.texel,' : '') + '.png,.jpg,.jpeg,.webp'
     input.multiple = i === -1
     input.click()
   }
   function receive(batch, target = -1) {
+    if (busy) return
     if (
       target === -1 &&
       batch.length === 1 &&
@@ -146,10 +147,10 @@ function Start({ start }) {
     let warning = ''
     const pics = []
     for (const f of batch) {
-      if (/\.fbx$/i.test(f.name) && target < 0) next.model = f
+      if (/\.(fbx|glb)$/i.test(f.name) && target < 0) next.model = f
       else if (/\.(png|jpe?g|webp)$/i.test(f.name) && target !== -2)
         pics.push(f)
-      else warning = 'Use an FBX and PNG, JPEG or WebP textures.'
+      else warning = 'Use an FBX or GLB with optional PNG, JPEG or WebP textures.'
     }
     const other = []
     for (const f of pics) {
@@ -168,13 +169,15 @@ function Start({ start }) {
     }
     error(warning)
     set(next)
+    if (!warning && /\.glb$/i.test(next.model?.name) && batch.includes(next.model))
+      enter(next)
   }
-  async function enter() {
+  async function enter(input = files) {
     wait(true)
     error('')
     try {
       start(
-        await openProject({ ...files, name: files.model.name.slice(0, -4) }),
+        await openProject({ ...input, name: input.model.name.slice(0, -4) }),
       )
     } catch (e) {
       error(e.message)
@@ -213,7 +216,7 @@ function Start({ start }) {
             TEXTURE STUDIO
           </div>
           <h1>New project</h1>
-          <p className="intro">Import an FBX or reopen a .texel project.</p>
+          <p className="intro">Import a GLB or FBX, or reopen a .texel project.</p>
           <button
             className={'drop ' + (over ? 'over' : '')}
             onClick={() => choose()}
@@ -286,13 +289,13 @@ function Start({ start }) {
             <p className="note">
               {files.images.some(Boolean)
                 ? 'Missing maps start with neutral values.'
-                : 'FBX alone starts a black 8 × 8 atlas. No UVs needed.'}
+                : 'GLB opens with embedded maps and UVs. FBX alone starts a blank atlas.'}
             </p>
           )}
           <Button
             className="w-full font-semibold"
             size="lg"
-            onClick={files.model ? enter : () => choose()}
+            onClick={files.model ? () => enter() : () => choose()}
             disabled={busy}
           >
             {busy ? (
@@ -300,7 +303,7 @@ function Start({ start }) {
             ) : files.model ? (
               <>
                 <span>
-                  {files.images.some(Boolean)
+                  {files.images.some(Boolean) || /\.glb$/i.test(files.model.name)
                     ? 'Start painting'
                     : 'Create texture'}
                 </span>

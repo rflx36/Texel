@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { isGLB, loadGLB } from './glb.js'
 import { FBXLoader } from 'virtual:polygon-fbx'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { setupFaces, syncUV } from './atlas'
@@ -59,7 +60,7 @@ export function makeMap(image, index, w, h, creator) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (image) {
     ctx.drawImage(image, 0, 0)
-    image.close()
+    image.close?.()
   } else {
     ctx.fillStyle = neutralColor(index, creator)
     ctx.fillRect(0, 0, w, h)
@@ -82,8 +83,7 @@ export function makeMap(image, index, w, h, creator) {
     pixels,
   )
 }
-export async function openProject({ model, images, name, topology }) {
-  const buffer = await (await blob(model)).arrayBuffer()
+function loadFBX(buffer) {
   const manager = new THREE.LoadingManager()
   // Ignore any external images or paths referenced by the FBX. Maps come from the import form.
   manager.setURLModifier(
@@ -98,6 +98,14 @@ export async function openProject({ model, images, name, topology }) {
       'Could not read this FBX. Try exporting a binary FBX with mesh geometry.',
     )
   }
+  return root
+}
+
+export async function openProject({ model, images = [null,null,null,null], name, topology }) {
+  const buffer = await (await blob(model)).arrayBuffer()
+  const glb = isGLB(buffer) ? await loadGLB(buffer, images) : null
+  if (!glb && /\.glb$/i.test(model.name)) throw Error('Invalid GLB file.')
+  const root = glb ? glb.root : loadFBX(buffer)
   const meshes = []
   let triangles = 0
   root.traverse((o) => {
@@ -108,8 +116,9 @@ export async function openProject({ model, images, name, topology }) {
       (o.geometry.index?.count || o.geometry.attributes.position.count) / 3
     meshes.push(o)
   })
-  if (!meshes.length) throw Error('The FBX does not contain any mesh geometry.')
-  const decoded = await Promise.all(images.map(decode)),
+  if (!meshes.length) throw Error('The model does not contain any mesh geometry.')
+  const decoded = await Promise.all(images.map((image,i) =>
+    image ? decode(image,i) : glb?.images[i] ?? null)),
     ref = decoded.find(Boolean)
   // makeMap closes each ImageBitmap, which clears its dimensions.
   const width = ref?.width ?? 8
@@ -138,7 +147,7 @@ export async function openProject({ model, images, name, topology }) {
   const bounds = new THREE.Box3().setFromObject(root, true)
   const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius
   if (!Number.isFinite(radius) || radius <= 0)
-    throw Error('No visible geometry. Check the scale of the FBX.')
+    throw Error('No visible geometry. Check the model scale.')
   const wrap = new THREE.Group()
   wrap.add(root)
   wrap.scale.setScalar(3 / radius)
@@ -148,6 +157,8 @@ export async function openProject({ model, images, name, topology }) {
   wrap.updateMatrixWorld(true)
   const project = {
     creator: !ref,
+    format: glb ? 'glb' : 'fbx',
+    textureSets: glb?.sets,
     buffer,
     clay,
     maps,
@@ -194,7 +205,7 @@ export async function exportMesh(p, format = 'obj') {
   download(new Blob([obj], { type: 'text/plain' }), p.name + '_UV.obj')
 }
 export function saveProject(p, { padding = 1 } = {}) {
-  const files = { 'model.fbx': new Uint8Array(p.buffer) }
+  const files = { ['model.' + (p.format || 'fbx')]: new Uint8Array(p.buffer) }
   const maps = p.maps.map((m, i) => ({
     w: m.w,
     h: m.h,
@@ -241,7 +252,7 @@ export async function readProject(file) {
   )
     fail()
   const p = await openProject({
-    model: new Blob([files['model.fbx']]),
+    model: new Blob([files['model.glb'] ?? files['model.fbx']]),
     images: [null, null, null, null],
     name: meta.name,
     topology: meta.topology ?? false,
