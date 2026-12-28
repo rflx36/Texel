@@ -42,7 +42,7 @@ import { createBrushPreview } from './brushPreview'
 import { prepareDiffuse, prepareUpgrade } from './diffuse'
 import { materialDefaults, shadeLayer } from './bake'
 import { Stroke, swap, names, rectangle, hex, gray } from './paint'
-import { editLayer, neutralColor, resetMap } from './layers'
+import { editLayer, neutralColor, resetMap, refreshPadding } from './layers'
 import { faceAt, focusRegion } from './focus'
 import { LayersPanel, UVPanel, PatchSize, FocusPanel } from './Panels'
 import {
@@ -58,6 +58,7 @@ import {
 import { planAtlas } from './packing'
 import { wand, soften } from './selection'
 import { clamp, rgb, normalize } from './paint'
+import { usedMaps } from './output.js'
 import { exportMaps, exportMesh, saveProject } from './project'
 const tools = [
   ['Brush', Brush, 'B'],
@@ -232,8 +233,8 @@ export default function Editor({ logo, keys, project, close, help }) {
   function changeTool(t) {
     if (gesture.current) return
     if (t === 'SimpleDiffuse') {
-      channel(0)
-      setDraftFill(false)
+      if (index !== 0) channel(0)
+      setDraftFill(!!(region || selection))
       setPicking(false)
       setFold((s) => ({ ...s, tools: true }))
     }
@@ -262,16 +263,22 @@ export default function Editor({ logo, keys, project, close, help }) {
     [setting, setSetting] = useState(ui.setting ?? false),
     [auto, autoSet] = useState(ui.auto ?? false),
     [fold, setFold] = useState(ui.fold ?? { tools: true, palette: false }),
-    [patch, setPatch] = useState(
-      ui.patch ?? {
-        mode: 'Auto',
-        density: 10,
-        studs: 4,
-        units: 'studs',
-        w: 4,
-        h: 4,
-      },
-    )
+    [patch, setPatch] = useState({
+      mode: 'Auto',
+      density: 10,
+      studs: 4,
+      units: 'studs',
+      w: 4,
+      h: 4,
+      tint: '#fb91ae',
+      transparency: 55,
+      ...ui.patch,
+      padding: clamp(ui.patch?.padding ?? project.padding ?? 1, 0, 16),
+    })
+  const resolutions = project.maps.map(m => m.w + 'x' + m.h).join('/')
+  React.useLayoutEffect(() => {
+    if (refreshPadding(project, patch.padding)) redraw(n => n + 1)
+  }, [project, project.uvRevision, resolutions, patch.padding])
   const uv = view === 'UV'
   const [target, lockTarget] = useState(project.faces[ui.focusId] ?? null),
     [picking, setPicking] = useState(false),
@@ -307,6 +314,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   React.useLayoutEffect(() => clearStamp, [stamp, map, version, view])
   function toggleFocus() {
     if (gesture.current) return
+    if (tool === 'SimpleDiffuse') setDraftFill(true)
     if (target || picking) {
       lockTarget(null)
       setPicking(false)
@@ -493,7 +501,7 @@ export default function Editor({ logo, keys, project, close, help }) {
   }
   function diffuse(f) {
     const scope = cfg.scope || 'Model'
-    const job = prepareDiffuse(project, scope, f, patch, cfg.color, cfg.opacity, material)
+    const job = prepareDiffuse(project, scope, f, patch, cfg.color, cfg.opacity, material, { region, selection })
     runBake(job, (commitFill) => {
       let count
       if (!edit(() => { count = commitFill() }, 'atlas')) return
@@ -510,7 +518,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (gesture.current) return
     try {
       const shrink = command === 'shrink'
-      show({ layout: planAtlas(project, shrink), shrink })
+      show({ layout: planAtlas(project, shrink, patch.padding), shrink })
     } catch (error) {
       flash(error.message)
     }
@@ -529,7 +537,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     const { w: old, h: oldHeight } = project.maps[0]
     const size = faceSize(project, f, patch)
     if (
-      edit(() => allocate(project, f, size.w, size.h, size.projection), 'atlas')
+      edit(() => allocate(project, f, size.w, size.h, size.projection, patch.padding), 'atlas')
     ) {
       focus(f)
       if (old !== project.maps[0].w || oldHeight !== project.maps[0].h)
@@ -568,13 +576,13 @@ export default function Editor({ logo, keys, project, close, help }) {
     let f = face,
       corner = -1
     if (!setting) {
-      if (f?.points)
+      if (f?.points && !f.slots)
         corner = f.points.findIndex(
           ([x, y]) => Math.hypot(x - p.fx, y - p.fy) * p.scale <= 8,
         )
-      if (corner < 0 && !(f?.points && contains(f.points, p.fx, p.fy)))
+      if (corner < 0 && !(f?.points && contains(f.points, p.fx, p.fy, f)))
         f = project.faces.find(
-          (a) => a.points && contains(a.points, p.fx, p.fy),
+          (a) => a.points && contains(a.points, p.fx, p.fy, a),
         )
       chooseFace(f || null)
       if (!f) return
@@ -722,6 +730,10 @@ export default function Editor({ logo, keys, project, close, help }) {
       }
       if (uv) return uvDown(p, e, is3D)
       if (active === 'SimpleDiffuse' && !e.altKey) {
+        if (region && (is3D ? !region.selected.has(p.face) : !region.mask[p.y * map.w + p.x])) {
+          flash('Outside focus')
+          return
+        }
         const f = faceAt(project, map, p, face)
         if (!f && cfg.scope && cfg.scope !== 'Model') {
           flash('Pick a face or a mapped pixel')
@@ -917,20 +929,21 @@ export default function Editor({ logo, keys, project, close, help }) {
   async function save(which) {
     wait(true)
     try {
-      if (which === 'project') saveProject(project)
-      else if (which === 'mesh') exportMesh(project)
-      else await exportMaps(project, which)
-      if (which === 'project') dirty.current = false
+      let message
+      if (which === 'project') {
+        saveProject(project, patch)
+        dirty.current = false
+        message = 'Editable project saved'
+      } else if (which === 'mesh' || which === 'glb') {
+        await exportMesh(project, which === 'glb' ? 'glb' : 'obj')
+        message = which === 'glb' ? 'GLB exported' : 'UV mesh exported'
+      } else {
+        const count = await exportMaps(project, which)
+        if (!count) return flash('No painted maps to export')
+        message = which === -1 ? count + (count === 1 ? ' map exported' : ' maps exported') : 'PNG exported'
+      }
       show('')
-      flash(
-        which === 'project'
-          ? 'Editable project saved'
-          : which === 'mesh'
-            ? 'UV mesh exported'
-            : which === -1
-              ? 'All four maps exported'
-              : 'PNG exported',
-      )
+      flash(message)
     } catch {
       flash('Export failed. Check download permissions.')
     } finally {
@@ -1059,6 +1072,10 @@ export default function Editor({ logo, keys, project, close, help }) {
             ? 'Click a face to start mapping'
             : null,
   }
+  const downloads = React.useMemo(
+    () => dialog === 'export' ? usedMaps(project) : [],
+    [dialog, project, version],
+  )
   return (
     <div className="editor">
       <header className="bar editbar">
@@ -1190,6 +1207,7 @@ export default function Editor({ logo, keys, project, close, help }) {
             )}
             {view !== '3D' && (
               <TextureView
+                patch={patch}
                 project={project}
                 paint={paint}
                 tool={picking ? 'Focus' : active}
@@ -1280,7 +1298,7 @@ export default function Editor({ logo, keys, project, close, help }) {
               act={layerAction}
               activate={(id) => {
                 map.active = id
-                setDraftFill(false)
+                setDraftFill(!!(region || selection))
                 redraw((n) => n + 1)
               }}
               version={version}
@@ -1404,6 +1422,8 @@ export default function Editor({ logo, keys, project, close, help }) {
               <dl className="my-4 grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 rounded-lg border border-line p-3 text-sm tabular-nums">
                 <dt className="text-muted">Used texels</dt>
                 <dd className="text-right">{layout.used.toLocaleString()}</dd>
+                <dt className="text-muted">Padding per side</dt>
+                <dd className="text-right">{patch.padding} px</dd>
                 <dt className="text-muted">Current size</dt>
                 <dd className="text-right">{map.w} × {map.h}</dd>
                 {dialog.shrink && (
@@ -1417,7 +1437,12 @@ export default function Editor({ logo, keys, project, close, help }) {
               </dl>
               <DialogDescription>
                 {dialog.shrink && layout.width > layout.target &&
-                  'The smaller square has enough pixels, but the packer couldn’t fit the UV shapes at their original scale. '}
+                  'The smaller square has enough pixels, but the UV shapes and padding did not fit at their original scale. '}
+                {layout.duplicates > 0 && (
+                  <strong className="block mb-2">
+                    Duplicate regions to merge: {layout.duplicates}. Painting one linked UV will update all its copies.
+                  </strong>
+                )}
                 Shared texels count once. Every layer moves with its UVs.
                 Unused pixels may be discarded. You can undo this change.
               </DialogDescription>
@@ -1496,8 +1521,8 @@ export default function Editor({ logo, keys, project, close, help }) {
             <>
               <DialogTitle>Save and export</DialogTitle>
               <DialogDescription>
-                Save layers and UVs in a project, or export flattened maps and a
-                static mesh.
+                Editable projects keep every layer. PNG, ZIP and GLB exports
+                skip transparent maps and maps filled with their default color.
               </DialogDescription>
               <Button
                 className="mt-4 w-full"
@@ -1517,7 +1542,7 @@ export default function Editor({ logo, keys, project, close, help }) {
                 <span className="grow" />
                 <Download />
               </button>
-              {project.maps.map((m, i) => (
+              {downloads.map(({ index: i, w, h }) => (
                 <button
                   className="exportrow"
                   disabled={busy}
@@ -1528,14 +1553,14 @@ export default function Editor({ logo, keys, project, close, help }) {
                   {names[i]}
                   <span className="grow" />
                   <span className="muted">
-                    {m.w} × {m.h}
+                    {w} × {h}
                   </span>
                   <Download />
                 </button>
               ))}
               <Button
                 className="mt-5 w-full"
-                disabled={busy}
+                disabled={busy || !downloads.length}
                 onClick={() => save(-1)}
               >
                 {busy ? (
@@ -1543,7 +1568,16 @@ export default function Editor({ logo, keys, project, close, help }) {
                 ) : (
                   <Download />
                 )}
-                Export all maps (.zip)
+                {downloads.length ? 'Export used maps (.zip)' : 'No used maps to export (.zip)'}
+              </Button>
+              <Button
+                className="mt-2 w-full"
+                variant="outline"
+                disabled={busy}
+                onClick={() => save('glb')}
+              >
+                <Box />
+                {downloads.length ? 'Export model with textures (.glb)' : 'Export model (.glb)'}
               </Button>
             </>
           )}

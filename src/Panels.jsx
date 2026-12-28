@@ -15,11 +15,13 @@ import {
   RotateCw,
   Scan,
   Grid2X2,
+  Info,
   Minimize2,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
 import { Button } from './components/ui/button'
+import { Tip } from './components/ui/dialog'
 import { Icon } from './views'
 import { Range } from './Inspector'
 import { box, remap, bounds, faceSize } from './atlas'
@@ -349,6 +351,7 @@ export function UVPanel({
   const b = face?.points && box(face.points),
     { w, h } = project.maps[0]
   const mismatched = project.maps.filter((m) => m.w !== w || m.h !== h)
+  const { patch, setPatch } = props
   const canPack = project.assigned > 0 && mismatched.length === 0
   function adjust(k, value) {
     const next = { ...b, [k]: Math.round(value) }
@@ -379,7 +382,9 @@ export function UVPanel({
         <p>
           {setting
             ? 'Drag over existing pixels in the texture, or click one pixel to reuse it. Esc cancels.'
-            : 'Choose a model face or UV island. Drag the island to move it, or drag a corner to reshape it.'}
+            : face?.slots
+              ? 'Combined UV. Drag to move all ' + face.corners.length / 3 + ' triangles together. Dashed lines show internal edges.'
+              : 'Choose a model face or UV island. Drag the island to move it, or drag a corner to reshape it.'}
         </p>
         <div className="flex justify-between items-center my-3">
           <Icon
@@ -464,10 +469,37 @@ export function UVPanel({
       </section>
       <section>
         <div className="flex justify-between items-center mb-3">
-          <h3>Texture atlas</h3>
+          <div className="flex items-center gap-1">
+            <h3>Texture atlas</h3>
+            <Tip label={
+              <span className="grid max-w-64 gap-2 leading-relaxed">
+                <span><strong>Padding</strong> adds space on each side of new and optimized UVs. The 2D texture, 3D model and PNG exports use the same extended edge colors to reduce mipmap bleed. Set transparency to 100% to see the copied pixels without tint.</span>
+                <span><strong>Optimize layout</strong> rearranges UVs at the current atlas size.</span>
+                <span><strong>Optimize size</strong> links regions that match across all maps and layers, then packs them into a power-of-two square starting at 8 × 8.</span>
+              </span>
+            }>
+              <button type="button" aria-label="Texture atlas help"
+                className="grid size-6 place-items-center rounded text-muted hover:text-primary focus-visible:text-primary">
+                <Info size={15} />
+              </button>
+            </Tip>
+          </div>
           <span className="muted text-xs">
             {w} × {h} px
           </span>
+        </div>
+        <div className="atlas-padding mb-3 grid gap-2">
+          <Range label="Padding" unit="px" min={0} max={16} value={patch.padding}
+            onChange={(padding) => setPatch({ ...patch, padding })} />
+          <label className="flex items-center justify-between text-xs">
+            Padding overlay
+            <input type="color" aria-label="Padding overlay color"
+              className="h-6 w-14 cursor-pointer rounded bg-transparent"
+              value={patch.tint}
+              onChange={(e) => setPatch({ ...patch, tint: e.target.value })} />
+          </label>
+          <Range label="Transparency" value={patch.transparency}
+            onChange={(transparency) => setPatch({ ...patch, transparency })} />
         </div>
         {mismatched.length > 0 && (
           <div className="mb-3">
@@ -501,10 +533,6 @@ export function UVPanel({
           <Minimize2 />
           Optimize size
         </Button>
-        <p className="mt-3">
-          Layout keeps the current size. Optimize size counts used texels,
-          then packs UVs into a power-of-two square starting at 8 × 8.
-        </p>
       </section>
     </>
   )

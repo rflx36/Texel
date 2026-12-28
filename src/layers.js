@@ -1,3 +1,4 @@
+import { paddingSources } from './packing.js'
 import { defaults, rgb, stats, normalize } from './paint.js'
 
 let serial = 0
@@ -84,6 +85,38 @@ export function compose(m, part) {
       merged[i + 3] = a * 255
     }
 }
+// Channels at the same resolution use the same UV-to-margin lookup.
+export function refreshPadding(project, padding) {
+  const plans = new Map()
+  let changed = false
+  for (const m of project.maps) {
+    const key = m.w + '/' + m.h
+    if (!plans.has(key)) plans.set(key, paddingSources(project, m, padding))
+    const sources = plans.get(key)
+    if (!sources && !m.paddingSources) continue
+    m.paddingSources = sources
+    m.paddingRadius = padding
+    m.update()
+    changed = true
+  }
+  return changed
+}
+
+function extendEdges(m, part) {
+  const { w, h, paddingRadius: radius, paddingSources: sources, merged } = m
+  if (!sources) return part
+  const dirty = part?.dirty
+  const left = dirty ? Math.max(0, part.left - radius) : 0
+  const right = dirty ? Math.min(w - 1, part.right + radius) : w - 1
+  const top = dirty ? Math.max(0, part.top - radius) : 0
+  const bottom = dirty ? Math.min(h - 1, part.bottom + radius) : h - 1
+  const pixels = new Uint32Array(merged.buffer, merged.byteOffset, w * h)
+  for (let y = top; y <= bottom; y++)
+    for (let i = y * w + left; i <= y * w + right; i++)
+      if (sources[i] > 0) pixels[i] = pixels[sources[i] - 1]
+  return dirty ? { dirty, left, right, top, bottom } : null
+}
+
 export function installStack(m, pixels) {
   const ctx = m.canvas.getContext('2d')
   let image = pixels
@@ -109,6 +142,7 @@ export function installStack(m, pixels) {
   })
   m.update = function (part) {
     if (image.width !== m.w || image.height !== m.h) {
+      m.paddingSources = null
       m.texture.dispose()
       m.canvas.width = m.w
       m.canvas.height = m.h
@@ -117,6 +151,7 @@ export function installStack(m, pixels) {
       part = null
     }
     compose(m, part)
+    part = extendEdges(m, part)
     if (part?.dirty)
       ctx.putImageData(
         image,

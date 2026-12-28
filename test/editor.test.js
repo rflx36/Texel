@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { planAtlas } from '../src/packing.js'
 import assert from 'node:assert/strict'
 import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
 import {
@@ -335,6 +336,20 @@ test('session restores selection, layers, shared buffers and both history stacks
   assert.equal(r.data[36], 0)
   swapSnapshot(restored, hist.undo.pop())
   assert.equal(r.layers.length, 1)
+})
+test('padding reserves edges and both margins without changing UV size', () => {
+  const p = scene()
+  const add = (i) => allocate(p, p.faces[i], 2, 2, undefined, 1)
+  assert.deepEqual(add(0), { x: 1, y: 1, w: 2, h: 2 })
+  assert.deepEqual(add(1), { x: 5, y: 1, w: 2, h: 2 })
+  const plan = planAtlas(p, false, 1)
+  assert.equal(plan.used, 8)
+  assert.deepEqual(plan.moves.map(m => m.to), [{ x: 1, y: 1 }, { x: 5, y: 1 }])
+  assert.throws(() => planAtlas(p, false, 2), /Reduce padding/)
+  assert.equal(planAtlas(p, true, 2).width, 8)
+  p.maps[1].layers[0].data[(5 + 8) * 4] = 0
+  assert.equal(planAtlas(p, true, 2).width, 16)
+  assert.deepEqual(planAtlas(p, false, 0).moves[1].to, { x: 2, y: 0 })
 })
 test('3000 occupied pixels repack onto 64 × 64 with original texel values', () => {
   const p = scene()

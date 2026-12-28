@@ -112,21 +112,39 @@ export function coverage(faces, width, height) {
 
 // Both commands use the same top-left placement. Occupied cells point to
 // the end of the blocking run, so each search can jump over that obstacle.
-export function place(order, width, height, reserved = []) {
-  if (order.some((g) => g.w > width || g.h > height)) return null
+export function place(order, width, height, reserved = [], padding = 0) {
+  if (
+    order.some((g) => g.w + 2 * padding > width || g.h + 2 * padding > height)
+  )
+    return null
   const grid = new Uint16Array(width * height)
+  // Reserve both islands' margins around each occupied scanline.
+  function block(x, y, w) {
+    const gap = 2 * padding
+    const left = Math.max(0, x - gap)
+    const right = Math.min(width, x + w + gap)
+    for (
+      let row = Math.max(0, y - gap);
+      row <= Math.min(height - 1, y + gap);
+      row++
+    )
+      grid.fill(right, row * width + left, row * width + right)
+  }
   for (const group of reserved)
-    for (const {x,y,w} of group.runs)
-      grid.fill(x + w, y * width + x, y * width + x + w)
+    for (const { x, y, w } of group.runs) block(x, y, w)
   const starts = new Map()
   const moves = []
   for (const from of order) {
     const key = from.area === from.w * from.h ? from.w * 8192 + from.h : null
-    const start = starts.get(key) || 0
+    const start = starts.get(key) ?? padding * width + padding
     let to
-    search: for (let y = Math.floor(start / width); y <= height - from.h; y++) {
-      let x = y === Math.floor(start / width) ? start % width : 0
-      next: while (x <= width - from.w) {
+    search: for (
+      let y = Math.floor(start / width);
+      y <= height - from.h - padding;
+      y++
+    ) {
+      let x = y === Math.floor(start / width) ? start % width : padding
+      next: while (x <= width - from.w - padding) {
         for (const run of from.runs) {
           const dx = run.x - from.x
           const row = (y + run.y - from.y) * width
@@ -146,15 +164,14 @@ export function place(order, width, height, reserved = []) {
     if (key !== null) starts.set(key, to.y * width + to.x + from.w)
     for (const r of from.runs) {
       const x = to.x + r.x - from.x
-      const row = (to.y + r.y - from.y) * width
-      grid.fill(x + r.w, row + x, row + x + r.w)
+      block(x, to.y + r.y - from.y, r.w)
     }
     moves.push({ from, to })
   }
   return moves
 }
 
-function layout(groups, width, height) {
+function layout(groups, width, height, padding) {
   const orders = [
     groups,
     groups.slice().sort((a, b) => b.w - a.w || b.h - a.h),
@@ -166,9 +183,10 @@ function layout(groups, width, height) {
       ),
   ]
   for (const order of orders) {
-    const moves = place(order, width, height)
+    const moves = place(order, width, height, [], padding)
     if (moves) return moves
   }
+  if (padding) return null
   // A translated version of the source is always safe if its extent fits.
   const x = groups.reduce((v, g) => Math.min(v, g.x), Infinity)
   const y = groups.reduce((v, g) => Math.min(v, g.y), Infinity)
@@ -179,22 +197,135 @@ function layout(groups, width, height) {
     }))
 }
 
-export function planAtlas(project, shrink = false) {
+// Group by a cheap fingerprint, then verify every byte before linking UVs.
+function uniqueIslands(groups, maps, width) {
+  const buffers = maps.flatMap((m) =>
+    m.layers.flatMap((l) => [l.data, l.original, l.bake].filter(Boolean)),
+  )
+  const offset = (r) => (r.y * width + r.x) * 4
+  function equal(a, b) {
+    return (
+      a.runs.length === b.runs.length &&
+      a.runs.every((r, i) => {
+        const s = b.runs[i]
+        if (r.x - a.x !== s.x - b.x || r.y - a.y !== s.y - b.y || r.w !== s.w)
+          return false
+        const x = offset(r),
+          y = offset(s)
+        for (const data of buffers)
+          for (let j = 0; j < r.w * 4; j++)
+            if (data[x + j] !== data[y + j]) return false
+        return true
+      })
+    )
+  }
+  const buckets = new Map(),
+    unique = []
+  for (const g of groups) {
+    let hash = 2166136261
+    for (const r of g.runs) {
+      const start = offset(r),
+        end = start + r.w * 4
+      for (const data of buffers)
+        for (let i = start; i < end; i++)
+          hash = Math.imul(hash ^ data[i], 16777619)
+    }
+    const key = [g.w, g.h, g.area, hash].join('/')
+    if (!buckets.has(key)) buckets.set(key, [])
+    const bucket = buckets.get(key)
+    const match = bucket.find((other) => equal(g, other))
+    if (match) (match.aliases ??= []).push(g)
+    else {
+      bucket.push(g)
+      unique.push(g)
+    }
+  }
+  return unique
+}
+
+export function planAtlas(project, shrink = false, padding = 0) {
   const { w, h } = project.maps[0]
   if (project.maps.some((m) => m.w !== w || m.h !== h))
     throw Error('Packing requires maps with matching dimensions.')
-  const { groups, used } = coverage(project.faces, w, h)
+  const source = coverage(project.faces, w, h)
+  const groups = shrink
+    ? uniqueIslands(source.groups, project.maps, w)
+    : source.groups
+  const duplicates = source.groups.length - groups.length
+  const used = groups.reduce((sum, g) => sum + g.area, 0)
   let target = 8
   while (target * target < used) target *= 2
   groups.sort((a, b) => b.h - a.h || b.w - a.w || a.y - b.y || a.x - b.x)
   let width = shrink ? target : w,
     height = shrink ? target : h
   while (width <= 4096 && height <= 4096) {
-    const moves = layout(groups, width, height)
-    if (moves) return { used, target, width, height, moves }
-    if (!shrink) break
+    const moves = layout(groups, width, height, padding)
+    if (moves) return { used, duplicates, target, width, height, moves }
+    if (!shrink)
+      throw Error('UVs do not fit. Reduce padding or use Optimize size.')
     width *= 2
     height *= 2
   }
   throw Error('No square atlas fits within 4096 × 4096.')
+}
+
+// Cache the original edge texel for each margin pixel so painting needs
+// only a local copy. Values are 0 for empty, -1 for UV, or source index + 1.
+export function paddingSources(project, map, padding) {
+  const { w, h } = map
+  if (!padding) return null
+  const base = project.maps[0]
+  const faces = []
+  for (const { points, corners } of project.faces) {
+    if (!points) continue
+    if (points.some(([x, y]) => x < 0 || y < 0 || x > base.w || y > base.h))
+      return null // tiled UVs may sample anywhere
+    faces.push({
+      corners,
+      points: points.map(([x, y]) => [(x * w) / base.w, (y * h) / base.h]),
+    })
+  }
+  if (!faces.length) return null
+  const { groups, used } = coverage(faces, w, h)
+  if (used === w * h) return null
+  const sources = new Int32Array(w * h)
+  const queue = new Uint32Array(w * h)
+  let start = 0,
+    end = 0
+  for (const group of groups)
+    for (const r of group.runs) {
+      const off = r.y * w + r.x
+      sources.fill(-1, off, off + r.w)
+      for (let j = 0; j < r.w; j++) queue[end++] = off + j
+    }
+  function extend(i, j) {
+    if (sources[j] !== 0) return
+    sources[j] = sources[i] < 0 ? i + 1 : sources[i]
+    queue[end++] = j
+  }
+  for (let ring = 0; ring < padding && start < end; ring++) {
+    const limit = end
+    for (let k = start; k < limit; k++) {
+      const i = queue[k],
+        x = i % w
+      if (x) extend(i, i - 1)
+      if (x + 1 < w) extend(i, i + 1)
+      extend(i, i - w)
+      extend(i, i + w)
+    }
+    for (let k = start; k < limit; k++) {
+      const i = queue[k],
+        x = i % w
+      if (x) {
+        extend(i, i - w - 1)
+        extend(i, i + w - 1)
+      }
+      if (x + 1 < w) {
+        extend(i, i - w + 1)
+        extend(i, i + w + 1)
+      }
+    }
+    start = limit
+  }
+  return sources
 }

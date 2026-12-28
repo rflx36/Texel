@@ -1,3 +1,4 @@
+import { faceEdges } from './topology.js'
 import { contains, bounds } from './atlas.js'
 
 // FBX duplicates vertices at triangle and UV boundaries. Weld matching
@@ -20,8 +21,8 @@ function connected(mesh) {
     const keys = f.vertices.map((i) =>
       [attr.getX(i), attr.getY(i), attr.getZ(i)].join(','),
     )
-    keys.forEach((a, i) => {
-      const b = keys[(i + 1) % keys.length]
+    faceEdges(f).outer.forEach(([i,j]) => {
+      const a = keys[i], b = keys[j]
       if (a === b) return
       const k = a < b ? a + '|' + b : b + '|' + a
       if (edges.has(k)) parents.set(root(f), root(edges.get(k)))
@@ -51,7 +52,7 @@ export function faceAt(project, map, p, preferred) {
   const { w, h } = project.maps[0]
   const x = ((p.fx ?? p.x + 0.5) * w) / map.w,
     y = ((p.fy ?? p.y + 0.5) * h) / map.h
-  const hit = (f) => f?.points && contains(f.points, x, y)
+  const hit = (f) => f?.points && contains(f.points, x, y, f)
   return hit(preferred) ? preferred : project.faces.find(hit)
 }
 
@@ -66,6 +67,7 @@ export function focusRegion(project, map, face, scope) {
   for (const f of selected) {
     if (!f.points) continue
     const pts = f.points.map(([x, y]) => [(x * w) / base.w, (y * h) / base.h])
+    const edges = f.slots ? faceEdges(f).outer : pts.map((_, i) => [i, (i+1) % pts.length])
     const b = bounds(pts)
     // Repeat the same way as the texture sampler on tiled UVs.
     const wrap = (x, n) => ((x % n) + n) % n
@@ -75,7 +77,7 @@ export function focusRegion(project, map, face, scope) {
     for (let row = y0; row < y1 && row - y0 < Math.max(h * 8, 32768); row++) {
       const y = row + 0.5,
         xs = []
-      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      for (const [i, j] of edges) {
         const [u, v] = pts[i],
           [s, t] = pts[j]
         if (v > y !== t > y) xs.push(u + ((s - u) * (y - v)) / (t - v))

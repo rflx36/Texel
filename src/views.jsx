@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react'
+import { faceEdges } from './topology'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react'
 import { Tip } from './components/ui/dialog'
 import { Button } from './components/ui/button'
-import { clamp } from './paint'
+import { clamp, rgb } from './paint'
 import { setFocusGroups } from './atlas'
 import { boundary } from './focus'
 import References from './References'
@@ -348,9 +349,9 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   useLayoutEffect(() => {
     const f = paint?.face
     if (!f || !api.current) return
-    const outline = new T.LineLoop(
+    const outline = new T.LineSegments(
       new T.BufferGeometry().setFromPoints(
-        f.vertices.map((i) =>
+        faceEdges(f).outer.flat().map((k) => f.vertices[k]).map((i) =>
           f.mesh
             .getVertexPosition(i, new T.Vector3())
             .applyMatrix4(f.mesh.matrixWorld),
@@ -454,6 +455,28 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   )
 }
 
+function edgePath(face, kind, scale = 1) {
+  const point = i => face.points[i].map(n => n * scale).join(',')
+  return faceEdges(face)[kind].map(([a,b]) => 'M' + point(a) + 'L' + point(b)).join('')
+}
+
+function SelectedUV({ face, scale }) {
+  const outline = edgePath(face, 'outer', scale)
+  const triangles = []
+  for (let i = 0; i < face.corners.length; i += 3)
+    triangles.push('M' + face.corners.slice(i,i+3).map(k =>
+      face.points[k].map(n => n * scale).join(',')).join('L') + 'Z')
+  return (
+    <>
+      <path d={triangles.join('')} fill="#ff8a393d" />
+      <path d={edgePath(face, 'inner', scale)} fill="none" stroke="#ffd597"
+        strokeWidth={1.25} strokeDasharray="4 3" />
+      <path d={outline} stroke="#18110c" strokeWidth={4} fill="none" />
+      <path d={outline} stroke="#ff882f" strokeWidth={2} fill="none" />
+    </>
+  )
+}
+
 function Wire({ project, width, height, change }) {
   const { w, h } = project.maps[0]
   const d = React.useMemo(
@@ -461,7 +484,7 @@ function Wire({ project, width, height, change }) {
       project.faces
         .map((f) =>
           f.points
-            ? 'M' + f.points.map((p) => p.join(',')).join('L') + 'Z'
+            ? edgePath(f, 'outer')
             : '',
         )
         .join(''),
@@ -524,7 +547,31 @@ function Mask({ selection, map }) {
     />
   )
 }
-export function TextureView({ project, paint, change, tool }) {
+function PaddingOverlay({ coverage, map, patch }) {
+  const ref = useRef()
+  const { w, h } = map
+  const { tint, transparency } = patch
+  useLayoutEffect(() => {
+    const ctx = ref.current.getContext('2d')
+    const image = ctx.createImageData(w, h)
+    const [r, g, b] = rgb(tint)
+    for (let i = 0; i < coverage.length; i++) {
+      if (coverage[i] <= 0) continue
+      const offset = i * 4
+      image.data[offset] = r
+      image.data[offset + 1] = g
+      image.data[offset + 2] = b
+      image.data[offset + 3] = 255
+    }
+    ctx.putImageData(image, 0, 0)
+  }, [coverage, tint, w, h])
+  return (
+    <canvas ref={ref} className="absolute inset-0" width={w} height={h}
+      aria-label="UV padding preview"
+      style={{ imageRendering: 'pixelated', opacity: 1 - transparency / 100 }} />
+  )
+}
+export function TextureView({ project, paint, change, tool, patch }) {
   const { map, selection, cfg } = paint
   const nav = (project.nav ??= {})
   const ref = useRef(),
@@ -701,6 +748,9 @@ export function TextureView({ project, paint, change, tool }) {
       >
         <div className="sheet" style={{ width, height, left, top }}>
           <canvas ref={canvas} width={map.w} height={map.h} />
+          {paint.uv && map.paddingSources && patch.transparency < 100 && (
+            <PaddingOverlay coverage={map.paddingSources} map={map} patch={patch} />
+          )}
           {lines && (
             <Wire
               project={project}
@@ -746,23 +796,8 @@ export function TextureView({ project, paint, change, tool }) {
               width={width}
               height={height}
             >
-              <polygon
-                points={paint.face.points
-                  .map(([x, y]) => x * scale + ',' + y * scale)
-                  .join(' ')}
-                stroke="#18110c"
-                strokeWidth={4}
-                fill="none"
-              />
-              <polygon
-                points={paint.face.points
-                  .map(([x, y]) => x * scale + ',' + y * scale)
-                  .join(' ')}
-                fill="#ff8a393d"
-                stroke="#ff882f"
-                strokeWidth={2}
-              />
-              {paint.face.points.map(([x, y], i) => (
+              <SelectedUV face={paint.face} scale={scale} />
+              {!paint.face.slots && paint.face.points.map(([x, y], i) => (
                 <circle
                   key={i}
                   cx={x * scale}

@@ -1,3 +1,5 @@
+import { faceEdges } from '../src/topology.js'
+import { focusRegion, faceAt } from '../src/focus.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BufferGeometry, BufferAttribute, Mesh, Group } from 'three'
@@ -329,4 +331,75 @@ test('legacy flat fills can opt into shading without losing their target or base
   assert.equal(next.diffuse.scope, 'Face')
   assert.ok(next.data.slice(4).every((v) => !v))
   assert.equal(old.bake, undefined)
+})
+
+test('coplanar triangles remain one projected face across interleaved FBX slots', () => {
+  const p = scene(), mesh = p.meshes[0], g = mesh.geometry
+  const a = [0,0,0], b = [1,0,0], c = [1,1,0], d = [0,1,0]
+  const xyz = [a,b,c, b,a,[0,0,1], a,c,d]
+  g.setAttribute('position',new BufferAttribute(new Float32Array(xyz.flat()),3))
+  g.deleteAttribute('uv')
+  g.userData.polygons = [0,3,6].map(i=>[i,[0,1,2]])
+  setupFaces(p,'geometry')
+  const f = p.faces[0]
+  assert.equal(p.faces.length,2)
+  assert.equal(mesh.faceLookup[2],f)
+  assert.equal(faceEdges(f).outer.length,4)
+  assert.equal(faceEdges(f).inner.length,1)
+  assert.equal(applyDiffuse(p,'Face',f,settings,'#fe1034',100),1)
+  syncUV(p)
+  assert.equal(p.maps[0].layers.at(-1).data.filter((v,i)=>i%4===3 && v).length,16)
+  assert.deepEqual(g.groups.map(g=>g.materialIndex),[0,1,0])
+  assert.equal(g.attributes.uv.getX(2),g.attributes.uv.getX(7))
+  assert.equal(g.attributes.uv.getY(2),g.attributes.uv.getY(7))
+  assert.equal(g.attributes.uv.getY(5),0)
+  assert.equal(focusRegion(p,p.maps[0],f,'Face').mask.reduce((a,b)=>a+b),16)
+  assert.equal(faceAt(p,p.maps[0],{x:1,y:3}),f)
+  g.attributes.uv.setX(7,0.875)
+  p.creator=false
+  setupFaces(p,'mapped')
+  assert.equal(p.faces.length,3)
+})
+
+test('a coplanar concave surface has one outline, fixed interior and no coverage in the notch', () => {
+  const p = scene(), g = p.meshes[0].geometry
+  const vertices = [[0,0],[2,0],[2,1],[1,1],[1,2],[0,2]]
+  const tris = [0,1,3,1,2,3,0,3,5,3,4,5]
+  g.setAttribute('position',new BufferAttribute(new Float32Array(tris.flatMap(i=>[...vertices[i],0])),3))
+  g.deleteAttribute('uv')
+  g.userData.polygons = [0,3,6,9].map(i=>[i,[0,1,2]])
+  setupFaces(p,'geometry')
+  assert.equal(p.faces.length,1)
+  const f = p.faces[0]
+  assert.equal(faceEdges(f).outer.length,6)
+  assert.equal(faceEdges(f).inner.length,3)
+  applyDiffuse(p,'Model',null,{mode:'Auto',density:2,units:'studs',studs:1},'#ffffff',100)
+  const mask = focusRegion(p,p.maps[0],f,'Face').mask
+  assert.equal(mask.reduce((a,b)=>a+b),12)
+  assert.equal(faceAt(p,p.maps[0],{x:3,y:3}),undefined)
+})
+
+test('SimpleDiffuse intersects model scope, focused faces and feathered selection before separating shared UVs', () => {
+  const p = scene(), m = p.maps[0]
+  for(const f of p.faces.slice(0,2)) assign(f,{x:0,y:0,w:4,h:4})
+  const region = focusRegion(p,m,p.faces[0],'Face')
+  const selection = {x:1,y:1,w:2,h:1,mask:new Uint8Array(64)}
+  selection.mask.set([128,255],9)
+  assert.equal(applyDiffuse(p,'Model',null,settings,'#ffffff',100,{}, {region,selection}),1)
+  const fill=m.layers.at(-1)
+  assert.deepEqual([...fill.data.filter((v,i)=>i%4===3 && v)],[128,255])
+  assert.equal(fill.data[9*4+3],0)
+  assert.deepEqual(p.faces[1].points[0],[0,0])
+  assert.deepEqual(p.faces[0].points[0],[4,0])
+  assert.equal(p.faces[2].points,null)
+})
+
+test('marquee filters Model even without focus and never assigns unrelated faces', () => {
+  const p = scene()
+  assign(p.faces[0],{x:0,y:0,w:4,h:4})
+  assign(p.faces[1],{x:4,y:0,w:4,h:4})
+  const selection = {x:1,y:1,w:2,h:2}
+  assert.equal(applyDiffuse(p,'Model',null,settings,'#ffffff',100,{}, {selection}),1)
+  assert.equal(p.maps[0].layers.at(-1).data.filter((v,i)=>i%4===3 && v).length,4)
+  assert.equal(p.faces[2].points,null)
 })

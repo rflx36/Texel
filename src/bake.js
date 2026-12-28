@@ -55,7 +55,12 @@ function geometry(project) {
       const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
       if (!normal.lengthSq()) normal.copy(up)
       if (matrix.determinant() < 0) normal.negate()
-      const normals = corners.map((k) => (ns?.[k]?.lengthSq() ? ns[k] : normal))
+      const normals = corners.map((k, i) => {
+        const n = attr && f.slots
+          ? new Vector3().fromBufferAttribute(attr, f.slots[j + i]).applyNormalMatrix(nm)
+          : ns?.[k]
+        return n?.lengthSq() ? n : normal
+      })
       const center = a
         .clone()
         .add(b)

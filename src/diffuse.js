@@ -1,8 +1,8 @@
 import { assign, faceSize, remap, rebuild } from './atlas.js'
-import { coverage, place } from './packing.js'
+import { coverage, place, triangleRows } from './packing.js'
 import { targetFaces } from './focus.js'
 import { layer } from './layers.js'
-import { rgb, hex } from './paint.js'
+import { rgb, hex, inside } from './paint.js'
 import { bakeSurface, materialDefaults, shadeLayer } from './bake.js'
 
 function groups(faces, w, h) {
@@ -57,14 +57,51 @@ export function* prepareDiffuse(
   color,
   opacity,
   parameters = {},
+  { region, selection } = {},
 ) {
   const base = project.maps[0]
   if (scope !== 'Model' && !face) throw Error('Pick a face on the model first.')
-  const selected =
-    scope === 'Model' ? new Set(project.faces) : targetFaces(face, scope)
-  const targets = [...selected]
-  if (!targets.length) throw Error('No faces to fill.')
   const { w, h } = base
+  const candidates =
+    scope === 'Model' ? project.faces : targetFaces(face, scope)
+  function weight(x, y) {
+    if (!inside(selection, x, y)) return 0
+    const i = y * w + x
+    if (region && !region.mask[i]) return 0
+    return selection?.mask?.[i] ?? 255
+  }
+  function touches(f) {
+    if (region && !region.selected.has(f)) return false
+    if (!selection) return true
+    if (!f.points) return false
+    if (f.points.some(([x, y]) => x < 0 || y < 0 || x > w || y > h))
+      throw Error('Move tiled UVs inside the atlas first.')
+    let hit = false
+    for (let j = 0; j < f.corners.length && !hit; j += 3) {
+      triangleRows(
+        (y, left, right) => {
+          if (y < selection.y || y >= selection.y + selection.h) return
+          for (
+            let x = Math.max(selection.x, left);
+            x < Math.min(right, selection.x + selection.w);
+            x++
+          )
+            if (weight(x, y)) {
+              hit = true
+              break
+            }
+        },
+        ...f.corners.slice(j, j + 3).map((k) => f.points[k]),
+        w,
+        h,
+      )
+    }
+    return hit
+  }
+  const targets = [...candidates].filter(touches)
+  const selected = new Set(targets)
+  if (!targets.length)
+    throw Error('No target faces inside the focus or selection.')
   const mapped = groups(targets, w, h)
   const others = groups(
     project.faces.filter((f) => !selected.has(f)),
@@ -102,7 +139,9 @@ export function* prepareDiffuse(
     moves = []
   if (pending.length) {
     const reserved = [...mapped, ...others]
-    while (!(moves = place(pending, width, height, reserved))) {
+    while (
+      !(moves = place(pending, width, height, reserved, settings.padding))
+    ) {
       let side = 8
       while (
         side < Math.max(width, height) ||
@@ -114,9 +153,11 @@ export function* prepareDiffuse(
       width = height = side
     }
   }
-  const newPoints = new Map()
+  const newPoints = new Map(),
+    origins = new Map()
   for (const { from, to } of moves)
-    for (const f of from.faces)
+    for (const f of from.faces) {
+      origins.set(f, { dx: from.x - to.x, dy: from.y - to.y })
       newPoints.set(
         f,
         (from.points || f.points).map(([x, y]) => [
@@ -124,10 +165,13 @@ export function* prepareDiffuse(
           y + (to.y - from.y),
         ]),
       )
+    }
   const painted = newPoints.size
     ? groups(
         targets.map((f) =>
-          newPoints.has(f) ? { ...f, points: newPoints.get(f) } : f,
+          newPoints.has(f)
+            ? { ...f, sourceFace: f, points: newPoints.get(f) }
+            : f,
         ),
         width,
         height,
@@ -139,11 +183,19 @@ export function* prepareDiffuse(
   for (const group of painted)
     for (const run of group.runs) {
       const offset = run.y * width + run.x
-      pixels.fill(
-        (255 << 24) | (b << 16) | (g << 8) | r,
-        offset,
-        offset + run.w,
-      )
+      const colorBits = (b << 16) | (g << 8) | r
+      const source = group.faces[0].sourceFace ?? group.faces[0]
+      if ((!selection && !region) || !source.points) {
+        pixels.fill((255 << 24) | colorBits, offset, offset + run.w)
+        continue
+      }
+      // A shared region may have been moved to isolate the fill. Sample
+      // the selection in the original atlas, before that translation.
+      const { dx, dy } = origins.get(source) ?? { dx: 0, dy: 0 }
+      for (let i = 0; i < run.w; i++) {
+        const alpha = weight(run.x + i + dx, run.y + dy)
+        if (alpha) pixels[offset + i] = (alpha << 24) | colorBits
+      }
     }
   const mask = layer('SimpleDiffuse · ' + scope, data, data)
   mask.opacity = opacity

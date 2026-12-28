@@ -79,6 +79,7 @@ export function encodeSession(project, history, ui) {
     format: 1,
     name: project.name,
     creator: project.creator,
+    topology: project.topology,
     nav: project.nav,
     current: snapshot(current),
     undo: history.undo.map(entry),
@@ -103,6 +104,7 @@ export async function decodeSession(bytes, openProject) {
     model: new Blob([files.fbx]),
     images: [null, null, null, null],
     name: state.name,
+    topology: state.topology ?? false,
   })
   project.creator = state.creator
   project.nav = state.nav

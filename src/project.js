@@ -5,7 +5,8 @@ import { setupFaces, syncUV } from './atlas'
 import { installStack, layer, neutralColor } from './layers'
 import { validMaterial } from './bake'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
-import { suffix, names, stats } from './paint'
+import { names, stats } from './paint'
+import { glbDownload, mapDownload } from './output.js'
 import fbx from './sample/Rattlejaw.fbx?url'
 import color from './sample/Rattlejaw_BaseColor.png'
 import normal from './sample/Rattlejaw_NormalGL.png'
@@ -81,7 +82,7 @@ export function makeMap(image, index, w, h, creator) {
     pixels,
   )
 }
-export async function openProject({ model, images, name }) {
+export async function openProject({ model, images, name, topology }) {
   const buffer = await (await blob(model)).arrayBuffer()
   const manager = new THREE.LoadingManager()
   // Ignore any external images or paths referenced by the FBX. Maps come from the import form.
@@ -163,7 +164,7 @@ export async function openProject({ model, images, name }) {
       meshes.forEach((o) => o.geometry.dispose())
     },
   }
-  setupFaces(project)
+  setupFaces(project, topology ?? (ref ? 'mapped' : 'geometry'))
   return project
 }
 export function download(file, name) {
@@ -174,24 +175,16 @@ export function download(file, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
 }
 export async function exportMaps(project, which) {
-  const maps = which === -1 ? project.maps : [project.maps[which]]
-  const files = {}
-  for (const map of maps) {
-    const png = await new Promise((resolve, reject) =>
-      map.canvas.toBlob((b) =>
-        b ? resolve(b) : reject(Error('Cannot encode PNG.')),
-      ),
-    )
-    let file = project.name + '_' + suffix[map.index] + '.png'
-    if (which !== -1) return download(png, file)
-    files[file] = new Uint8Array(await png.arrayBuffer())
-  }
-  download(
-    new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' }),
-    project.name + '_Maps.zip',
-  )
+  const result = await mapDownload(project, which)
+  if (!result) return 0
+  download(result.blob, result.name)
+  return result.count
 }
-export function exportMesh(p) {
+export async function exportMesh(p, format = 'obj') {
+  if (format === 'glb') {
+    download(await glbDownload(p), p.name + '.glb')
+    return
+  }
   const copy = p.model.children[0].clone()
   copy.updateMatrixWorld(true)
   copy.traverse((o) => {
@@ -200,7 +193,7 @@ export function exportMesh(p) {
   const obj = new OBJExporter().parse(copy)
   download(new Blob([obj], { type: 'text/plain' }), p.name + '_UV.obj')
 }
-export function saveProject(p) {
+export function saveProject(p, { padding = 1 } = {}) {
   const files = { 'model.fbx': new Uint8Array(p.buffer) }
   const maps = p.maps.map((m, i) => ({
     w: m.w,
@@ -219,6 +212,8 @@ export function saveProject(p) {
       format: 1,
       name: p.name,
       creator: p.creator,
+      topology: p.topology,
+      padding,
       maps,
       points: p.faces.map((f) => f.points),
     }),
@@ -249,8 +244,11 @@ export async function readProject(file) {
     model: new Blob([files['model.fbx']]),
     images: [null, null, null, null],
     name: meta.name,
+    topology: meta.topology ?? false,
   })
   p.creator = !!meta.creator
+  if (Number.isInteger(meta.padding) && meta.padding >= 0 && meta.padding <= 64)
+    p.padding = meta.padding
   if (meta.points.length !== p.faces.length) fail()
   const valid = (v) => Number.isInteger(v) && v > 0 && v <= 4096
   p.maps.forEach((m, i) => {

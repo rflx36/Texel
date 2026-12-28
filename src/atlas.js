@@ -1,8 +1,10 @@
 import { BufferAttribute, Vector3 } from 'three'
+import { joinCoplanar, planarProjection } from './topology.js'
 import { planAtlas } from './packing.js'
 import { solid } from './layers.js'
 
-export function setupFaces(project) {
+export function setupFaces(project, topology = false) {
+  project.topology = topology
   const { creator, meshes, maps } = project,
     { w, h } = maps[0]
   const seen = new Set(),
@@ -18,12 +20,13 @@ export function setupFaces(project) {
         new BufferAttribute(new Float32Array(position.count * 2), 2),
       )
     mesh.faceLookup = []
+    const polygons = []
     for (const [start, indices] of g.userData.polygons || []) {
       const unique = [...new Set(indices)].sort((a, b) => a - b)
       const vertices = unique.map((k) => start + indices.indexOf(k))
       const corners = indices.map((k) => unique.indexOf(k))
       const points =
-        !creator && uv
+        (!creator || topology === 'mapped') && uv
           ? vertices.map((i) => [uv.getX(i) * w, (1 - uv.getY(i)) * h])
           : null
       const face = {
@@ -34,9 +37,14 @@ export function setupFaces(project) {
         corners,
         points: points?.some(([x, y]) => x || y !== h) ? points : null,
       }
+      polygons.push(face)
+    }
+    const parts = topology ? joinCoplanar(polygons, topology === 'mapped') : polygons
+    for (const face of parts) {
+      face.id = faces.length
       faces.push(face)
-      for (let i = 0; i < indices.length; i += 3)
-        mesh.faceLookup[(start + i) / 3] = face
+      for (let i = 0; i < face.corners.length; i += 3)
+        mesh.faceLookup[(face.slots?.[i] ?? face.start + i) / 3] = face
     }
     if (mesh.faceLookup.length * 3 !== position.count)
       throw Error('Incomplete polygon data in FBX.')
@@ -45,13 +53,15 @@ export function setupFaces(project) {
   syncUV(project)
 }
 export function setFocusGroups(project, selected) {
-  for (const m of project.meshes) m.geometry.clearGroups()
-  for (const f of project.faces) {
-    const g = f.mesh.geometry,
-      group = g.groups.at(-1)
-    const material = (f.points ? 0 : 1) + (selected && !selected.has(f) ? 2 : 0)
-    if (group?.materialIndex === material) group.count += f.corners.length
-    else g.addGroup(f.start, f.corners.length, material)
+  for (const m of project.meshes) {
+    const g = m.geometry
+    g.clearGroups()
+    m.faceLookup.forEach((f, i) => {
+      const group = g.groups.at(-1)
+      const material = (f.points ? 0 : 1) + (selected && !selected.has(f) ? 2 : 0)
+      if (group?.materialIndex === material) group.count += 3
+      else g.addGroup(i * 3, 3, material)
+    })
   }
 }
 export function syncUV(project) {
@@ -68,7 +78,7 @@ export function syncUV(project) {
     if (f.points) count++
     f.corners.forEach((k, j) => {
       const p = f.points?.[k]
-      uv.setXY(f.start + j, p ? p[0] / w : 0, p ? 1 - p[1] / h : 0)
+      uv.setXY(f.slots?.[j] ?? f.start + j, p ? p[0] / w : 0, p ? 1 - p[1] / h : 0)
     })
   }
   project.assigned = count
@@ -114,7 +124,7 @@ export function faceSize(project, face, settings) {
     normal.add(p.clone().cross(offsets[(i + 1) % vs.length])),
   )
   const v = normal.cross(u).normalize()
-  const projection = offsets.map((p) => [p.dot(u), p.dot(v)])
+  const projection = face.slots ? planarProjection(face, vs) : offsets.map((p) => [p.dot(u), p.dot(v)])
   const b = bounds(projection)
   const scale =
     settings.density *
@@ -131,7 +141,10 @@ export function faceSize(project, face, settings) {
 export function assign(face, r) {
   const n = face.vertices.length
   let points
-  if (n === 4)
+  if (face.slots)
+    points = planarProjection(face, face.vertices.map(i =>
+      face.mesh.getVertexPosition(i, new Vector3())))
+  else if (n === 4)
     points = [
       [0, 0],
       [1, 0],
@@ -157,7 +170,12 @@ export function assign(face, r) {
   }
   face.points = remap(points, r)
 }
-export function contains(points, x, y) {
+export function contains(points, x, y, face) {
+  if (face?.slots) {
+    for (let i = 0; i < face.corners.length; i += 3)
+      if (contains(face.corners.slice(i, i+3).map(k => points[k]), x, y)) return true
+    return false
+  }
   let inside = false
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
     const [a, b] = points[i],
@@ -223,11 +241,14 @@ function occupied(p) {
     throw Error('Move tiled UVs inside the atlas first.')
   return rects
 }
-export function allocate(project, face, width, height, projection) {
+export function allocate(project, face, width, height, projection, padding = 0) {
   let { w, h } = project.maps[0]
-  const used = occupied(project)
+  const used = occupied(project).map((r) => ({
+    ...r, x: r.x - padding, y: r.y - padding,
+    w: r.w + padding * 2, h: r.h + padding * 2,
+  }))
   let rect
-  while (!(rect = firstFit(used, w, h, width, height))) {
+  while (!(rect = firstFit(used, w, h, width + padding * 2, height + padding * 2))) {
     if (!project.creator)
       throw Error(
         'Imported map is full. Use Set UV to reference existing pixels.',
@@ -240,6 +261,7 @@ export function allocate(project, face, width, height, projection) {
     if (w > 4096 || h > 4096)
       throw Error('Atlas limit reached. Optimize or reuse a patch.')
   }
+  rect = { x: rect.x + padding, y: rect.y + padding, w: width, h: height }
   const base = project.maps[0]
   if (w !== base.w || h !== base.h) {
     const runs = Array.from({ length: base.h }, (_, y) => ({ x: 0, y, w: base.w }))
@@ -267,15 +289,16 @@ export function applyLayout(p, { width, height, moves }) {
   if (
     width === w &&
     height === h &&
-    moves.every(({ from, to }) => from.x === to.x && from.y === to.y)
+    moves.every(({ from, to }) => !from.aliases && from.x === to.x && from.y === to.y)
   )
     return false
   rebuild(p, width, height, moves)
   for (const { from, to } of moves)
-    for (const f of from.faces)
-      f.points = f.points.map(([x, y]) => [
-        x + (to.x - from.x),
-        y + (to.y - from.y),
-      ])
+    for (const island of [from, ...(from.aliases ?? [])])
+      for (const f of island.faces)
+        f.points = f.points.map(([x, y]) => [
+          x + (to.x - island.x),
+          y + (to.y - island.y),
+        ])
   return true
 }

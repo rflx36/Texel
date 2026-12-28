@@ -720,6 +720,17 @@ kbd {
 .rangefield label {
   width: 60px;
 }
+.atlas-padding { grid-template-columns: minmax(0, 1fr); }
+.atlas-padding .rangefield {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 48px;
+  margin-top: 0;
+  gap: 6px;
+}
+.atlas-padding .rangefield label { width: auto; }
+.atlas-padding input[type='range'] { width: 100%; min-width: 0; }
+.atlas-padding .number { width: 48px; padding-inline: 4px; }
+.atlas-padding .number input { width: 24px; }
 .rangefield input[type='range'],
 .hue {
   appearance: none;

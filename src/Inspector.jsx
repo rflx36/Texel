@@ -434,6 +434,10 @@ export default function Inspector({
                   <Button variant="outline" size="sm" className="mb-3 w-full"
                     onClick={enableShading}>Enable shading on this layer</Button>
                 )}
+                {(cfg.focusMask || selection) && !editingFill && (
+                  <p className="mb-2">Fill limited to {cfg.focusMask && selection
+                    ? 'the selection inside focus' : selection ? 'the selection' : 'focused faces'}.</p>
+                )}
                 <DiffuseControls material={material} change={changeMaterial} editing={editingFill}
                   startFill={startFill} apply={diffuse} cfg={cfg} face={face} />
               </>
