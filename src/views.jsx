@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react'
+import { setNavigation } from './navigation.js'
 import { faceEdges } from './topology'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -77,15 +78,9 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       canvas = renderer.domElement
     node.prepend(canvas)
     const controls = new OrbitControls(camera, canvas)
-    controls.mouseButtons = {
-      LEFT: preview ? T.MOUSE.ROTATE : null,
-      MIDDLE: T.MOUSE.PAN,
-      RIGHT: T.MOUSE.ROTATE,
-    }
     controls.enablePan = true
     controls.minDistance = 0.12
     controls.maxDistance = 95
-    controls.touches.ONE = preview ? T.TOUCH.ROTATE : null
     const gridObj = new T.GridHelper(34, 54, 0x81858e, 0x868994)
     gridObj.material.transparent = true
     gridObj.material.opacity = 0.125
@@ -302,9 +297,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   useLayoutEffect(() => {
     const v = api.current
     if (!v) return
-    v.controls.mouseButtons.LEFT =
-      preview || tool === 'Hand' ? T.MOUSE.ROTATE : null
-    v.controls.touches.ONE = preview || tool === 'Hand' ? T.TOUCH.ROTATE : null
+    setNavigation(v.controls, tool, preview)
     if (!preview) Object.assign(nav, { grid, flat })
     v.gridObj.visible = grid
     v.plain.map = v.raw[paint?.map.index || 0]
@@ -444,6 +437,10 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         {preview ? (
           <>
             <Rotate3D /> Drag to orbit
+          </>
+        ) : tool === 'Hand' ? (
+          <>
+            <Move /> Drag to pan · Right drag to orbit
           </>
         ) : (
           <>

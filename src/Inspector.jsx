@@ -532,7 +532,7 @@ export default function Inspector({
               />
             )}
             {tool === 'Hand' && (
-              <p>Drag to pan the texture or orbit the model. Scroll to zoom.</p>
+              <p>Drag to pan either view. Right-drag to orbit the model. Scroll to zoom.</p>
             )}
             {tool === 'Eyedropper' && (
               <p>

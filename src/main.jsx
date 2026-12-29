@@ -83,8 +83,8 @@ function Help({ open, setOpen }) {
           ))}
         </div>
         <p className="muted leading-6 mt-5">
-          Right drag to orbit. Middle drag to pan. Scroll to zoom. Hold Space
-          for the hand tool. Marquee and gradient drags use texture coordinates
+          Drag with Hand or hold Space and drag to pan. Middle-drag also pans.
+          Right-drag to orbit. Scroll to zoom. Marquee and gradient drags use texture coordinates
           in both views.
         </p>
       </DialogContent>
