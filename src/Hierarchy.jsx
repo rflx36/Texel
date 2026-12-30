@@ -3,7 +3,6 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  Globe,
   Eye,
   EyeOff,
   Crosshair,
@@ -22,9 +21,25 @@ import {
 function GroupIcon() {
   return (
     <svg className="group-icon" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="5" y="1" width="6" height="6" rx="1.2" fill="#ffbd2f" />
-      <rect x="1" y="8.5" width="6" height="6" rx="1.2" fill="#19bbff" />
-      <rect x="9" y="8.5" width="6" height="6" rx="1.2" fill="#ff55bc" />
+      <rect x="5" y="0.5" width="6.5" height="6.5" rx="1" fill="#ffb721" />
+      <rect x="1" y="8.5" width="6.5" height="6.5" rx="1" fill="#16bfff" />
+      <rect x="9" y="8.5" width="6.5" height="6.5" rx="1" fill="#ff57ca" />
+    </svg>
+  )
+}
+
+function MeshIcon() {
+  return (
+    <svg
+      className="mesh-icon"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="7" />
+      <ellipse cx="8" cy="8" rx="3" ry="7" />
+      <path d="M2 4.5Q8 6.2 14 4.5M1 8H15M2 11.5Q8 9.8 14 11.5" />
     </svg>
   )
 }
@@ -140,6 +155,10 @@ export default function Hierarchy({
           const mesh = n.object.isMesh
           const branch = n.children.some((c) => relevant.has(c.id))
           const parent = nodes[n.parent]
+          // Root wrappers affect icon choice only. Keep the imported tree intact.
+          const topParent =
+            branch &&
+            (!parent || (parent.depth === 0 && /root/i.test(parent.label)))
           const rowFocus = focused?.mesh === n.object
           return (
             <div
@@ -179,7 +198,7 @@ export default function Hierarchy({
                 onClick={() => select(n)}
                 style={{ opacity: n.hidden ? 0.5 : 1 }}
               >
-                {mesh ? <Globe /> : <GroupIcon />}
+                {mesh && !topParent ? <MeshIcon /> : <GroupIcon />}
                 <span>{n.label}</span>
               </button>
               <button

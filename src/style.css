@@ -1883,6 +1883,10 @@ input[type='checkbox'] {
 .tree-row .tree-arrow, .tree-row .tree-spacer:first-child {
   flex-basis: 15px;
 }
+.tree-name .mesh-icon {
+  stroke-width: 1.15;
+  color: #edeef4;
+}
 .tree-arrow svg {
   width: 12px;
   fill: currentColor;
