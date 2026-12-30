@@ -5,7 +5,7 @@ import { contains, bounds } from './atlas.js'
 // positions for adjacency, without merging faces that only touch at a point.
 const components = new WeakMap()
 function connected(mesh) {
-  if (components.has(mesh)) return components.get(mesh)
+  if (components.has(mesh.faceLookup)) return components.get(mesh.faceLookup)
   const faces = [...new Set(mesh.faceLookup)],
     edges = new Map(),
     parents = new Map()
@@ -38,7 +38,7 @@ function connected(mesh) {
     group.add(f)
     lookup.set(f, group)
   }
-  components.set(mesh, lookup)
+  components.set(mesh.faceLookup, lookup)
   return lookup
 }
 export function targetFaces(face, scope) {

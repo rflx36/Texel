@@ -1,4 +1,5 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
+import { applyHierarchy } from './sceneTree.js'
 import { syncUV } from './atlas.js'
 import { layer } from './layers.js'
 
@@ -6,6 +7,7 @@ export function capture(project, map, type) {
   const single = type === 'layer' || type === 'reset'
   const maps = type === 'atlas' ? project.maps : single ? [map] : []
   return {
+    ...(type === 'hierarchy' && { hierarchy: project.hierarchy ?? {} }),
     stacks: maps.map(({ index, layers, w, h, active }) => ({
       index,
       layers,
@@ -13,12 +15,13 @@ export function capture(project, map, type) {
       h,
       active,
     })),
-    points: single ? null : project.faces.map((f) => f.points),
+    points: single || type === 'hierarchy' ? null : project.faces.map((f) => f.points),
   }
 }
 export function applySnapshot(project, before) {
   for (const { index, ...stack } of before.stacks)
     Object.assign(project.maps[index], stack)
+  if (before.hierarchy) applyHierarchy(project, before.hierarchy)
   if (before.points) {
     if (before.points.length !== project.faces.length)
       throw Error('Face count changed')
@@ -48,8 +51,9 @@ export function encodeSession(project, history, ui) {
     }
     return refs.get(a)
   }
-  function snapshot({ stacks, points }) {
+  function snapshot({ stacks, points, hierarchy }) {
     return {
+      hierarchy,
       stacks: stacks.map((s) => ({
         ...s,
         layers: s.layers.map((l) => ({
@@ -81,7 +85,7 @@ export function encodeSession(project, history, ui) {
     creator: project.creator,
     topology: project.topology,
     nav: project.nav,
-    current: snapshot(current),
+    current: snapshot({ ...current, hierarchy: project.hierarchy }),
     undo: history.undo.map(entry),
     redo: history.redo.map(entry),
     ui,
@@ -121,8 +125,9 @@ export async function decodeSession(bytes, openProject) {
     if (!ids.has(key)) ids.set(key, layer('', new Uint8ClampedArray(0)).id)
     return ids.get(key)
   }
-  function snapshot({ stacks, points }) {
+  function snapshot({ stacks, points, hierarchy }) {
     return {
+      hierarchy,
       stacks: stacks.map((s) => ({
         ...s,
         active: id(s.active),

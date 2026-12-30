@@ -1,3 +1,5 @@
+import { BoxGeometry, Group, Mesh } from 'three'
+import { setupFaces } from '../src/atlas.js'
 import { JSDOM } from 'jsdom'
 import { build } from 'esbuild'
 import { test } from 'node:test'
@@ -144,12 +146,41 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     maps: [map],
     restored: { ui: { view: '2D' } },
   }
+  const body = new Mesh(new BoxGeometry().toNonIndexed())
+  body.name = 'Body'
+  body.geometry.userData.polygons = Array.from({ length: 12 }, (_, i) => [i * 3, [0, 1, 2]])
+  const arm = body.clone()
+  arm.name = 'Arm'
+  project.model = new Group().add(new Group().add(body, arm))
+  project.meshes = [body, arm]
+  setupFaces(project)
   let root
   try {
     await act(() => {
       root = mount(project)
     })
     const el = (s) => document.querySelector(s)
+    const clickTree = selector => act(() => el(selector).click())
+    assert.ok(!el('.layerbar').textContent.includes('SimpleDiffuse'))
+    await clickTree('.tree-switch button:last-child')
+    assert.equal(document.querySelectorAll('.group-icon rect').length, 3)
+    await clickTree('[aria-label="Collapse Scene root"]')
+    assert.equal(document.querySelectorAll('.tree-row').length, 1)
+    await clickTree('[aria-label="Expand Scene root"]')
+    await clickTree('.tree-name[title="Arm"]')
+    await act(() => {
+      const parent = el('.tree-parent select')
+      parent.value = '1'
+      parent.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    assert.equal(arm.parent, body)
+    await clickTree('.scene-tree > div:last-child button')
+    assert.equal(project.meshes.length, 1)
+    await clickTree('[aria-label="Undo (Ctrl Z)"]')
+    assert.equal(project.meshes.length, 2)
+    await clickTree('[aria-label="Undo (Ctrl Z)"]')
+    await clickTree('.tree-switch button:first-child')
+    assert.ok(el('.layerbar .layers'))
     const surface = el('.texview .surface')
     const key = (type) =>
       act(() => {

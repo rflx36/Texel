@@ -35,6 +35,7 @@ import {
 } from './components/ui/dialog'
 import { capture, swapSnapshot } from './session'
 import { useAutosave } from './useAutosave'
+import Hierarchy from './Hierarchy'
 import Inspector from './Inspector'
 import BrushLibrary from './BrushLibrary'
 import BrushDial from './BrushDial'
@@ -194,7 +195,9 @@ export default function Editor({ logo, keys, project, close, help }) {
   const sidebar = useRef(),
     layerBar = useRef(),
     hover = useRef()
+  const [panel, setPanel] = useState(ui.panel ?? 'Layers')
   function scrollLayers() {
+    setPanel('Layers')
     requestAnimationFrame(() =>
       layerBar.current
         ?.querySelector('.layers')
@@ -359,6 +362,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       fold,
       setting,
       face: face?.id,
+      panel,
       focusId: target?.id,
       scope,
       visibility,
@@ -651,7 +655,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       repaint(p.map)
     }
     hist.current[redo ? 'undo' : 'redo'].push(p)
-    if (!(uv && p.type === 'reset')) {
+    if (p.type !== 'hierarchy' && !(uv && p.type === 'reset')) {
       if (index !== p.map.index) channel(p.map.index)
       if (uv && p.map.index !== 0) setView('Split')
     }
@@ -1280,7 +1284,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           </aside>
           <aside
             className="inspector layerbar"
-            aria-label="Focus and layers"
+            aria-label="Focus, layers and hierarchy"
             ref={layerBar}
           >
             <FocusPanel
@@ -1296,16 +1300,25 @@ export default function Editor({ logo, keys, project, close, help }) {
                 region,
               }}
             />
-            {!uv && (
-              <div className="diffuse-entry">
-                <Button className="w-full" size="sm"
-                  variant={tool === 'SimpleDiffuse' ? 'active' : 'outline'}
-                  aria-pressed={tool === 'SimpleDiffuse'}
-                  onClick={() => changeTool('SimpleDiffuse')}>
-                  <PaintRoller size={15} /> SimpleDiffuse <kbd className="ml-auto">D</kbd>
-                </Button>
-              </div>
-            )}
+            <div className="choice tree-switch" role="group" aria-label="Sidebar view">
+              {['Layers', 'Hierarchy'].map((name) => (
+                <button key={name} aria-pressed={panel === name} onClick={() => setPanel(name)}>
+                  {name === 'Layers' ? <Layers /> : <Box />} {name}
+                </button>
+              ))}
+            </div>
+            {panel === 'Hierarchy' && project.model ? (
+              <Hierarchy project={project} edit={edit} face={face} selectFace={chooseFace}
+                focused={scope === 'Object' ? target : null}
+                focusObject={(f) => {
+                  setScope('Object')
+                  setPicking(false)
+                  setSetting(false)
+                  lockTarget(f)
+                  if (tool === 'SimpleDiffuse') setDraftFill(true)
+                }}
+              />
+            ) : <>
             <LayersPanel
               map={map}
               act={layerAction}
@@ -1328,6 +1341,7 @@ export default function Editor({ logo, keys, project, close, help }) {
                 </Button>
               </section>
             )}
+            </>}
           </aside>
         </div>
       </div>

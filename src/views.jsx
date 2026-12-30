@@ -221,7 +221,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       const targets = latest.current.paint.region?.selected
       const hit = ray
         .intersectObjects(project.meshes, false)
-        .find((h) => !targets || targets.has(h.object.faceLookup[h.faceIndex]))
+        .find((h) => !h.object.texelLocked && (!targets || targets.has(h.object.faceLookup[h.faceIndex])))
       if (!hit?.uv) return
       const f = (n) => (n >= 0 && n <= 1 ? n : n - Math.floor(n))
       return {
@@ -341,7 +341,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
   ])
   useLayoutEffect(() => {
     const f = paint?.face
-    if (!f || !api.current) return
+    if (!f || !api.current || !f.mesh.layers.isEnabled(0)) return
     const outline = new T.LineSegments(
       new T.BufferGeometry().setFromPoints(
         faceEdges(f).outer.flat().map((k) => f.vertices[k]).map((i) =>
@@ -388,7 +388,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       outline.material.dispose()
       api.current?.render()
     }
-  }, [paint?.face,paint?.uv,!!paint?.region])
+  }, [paint?.face,paint?.uv,!!paint?.region,project.hierarchy])
   const events = paint?.events((x, y) => api.current?.pick(x, y), true)
   return (
     <div className={'scene view ' + (preview ? 'demo' : '')}>

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { isGLB, loadGLB } from './glb.js'
 import { FBXLoader } from 'virtual:polygon-fbx'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
+import { applyHierarchy, disposeMeshes } from './sceneTree.js'
 import { setupFaces, syncUV } from './atlas'
 import { installStack, layer, neutralColor } from './layers'
 import { validMaterial } from './bake'
@@ -172,7 +173,7 @@ export async function openProject({ model, images = [null,null,null,null], name,
       for (const map of maps) map.texture.dispose()
       material.dispose()
       clay.dispose()
-      meshes.forEach((o) => o.geometry.dispose())
+      disposeMeshes(project)
     },
   }
   setupFaces(project, topology ?? (ref ? 'mapped' : 'geometry'))
@@ -226,6 +227,7 @@ export function saveProject(p, { padding = 1 } = {}) {
       topology: p.topology,
       padding,
       maps,
+      hierarchy: p.hierarchy,
       points: p.faces.map((f) => f.points),
     }),
   )
@@ -305,6 +307,7 @@ export async function readProject(file) {
       fail()
     f.points = pts
   })
+  if (meta.hierarchy) applyHierarchy(p, meta.hierarchy)
   syncUV(p)
   return p
 }

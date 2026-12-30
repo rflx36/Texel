@@ -1668,8 +1668,7 @@ input[type='checkbox'] {
 .diffuse-link { padding: 10px 12px; }
 .diffuse-link svg { color: var(--color-primary); }
 .diffuse-link span { margin-left: auto; font-weight: 400; color: var(--color-muted); }
-.diffuse-entry { padding: 12px 12px 0; }
-.diffuse-entry kbd { font-size: 11px; opacity: .8; }
+
 .diffuse-swatch {
   height: 14px;
   width: 14px;
@@ -1801,3 +1800,132 @@ input[type='checkbox'] {
 .brush-advanced .rangefield label { width: 98px; font-size: 11.5px; }
 .brush-advanced .number { width: 50px; padding-inline: 4px; }
 .brush-advanced .number input { width: 24px; }
+
+.tree-switch {
+  margin: 12px 9px 0;
+}
+.tree-switch button {
+  gap: 5px;
+  padding: 6px 3px;
+}
+.tree-switch svg, .scene-tree svg {
+  width: 15px;
+  height: 15px;
+}
+.tree-switch button[aria-pressed='true'] svg {
+  color: var(--color-primary);
+}
+.layerbar:has(.scene-tree) {
+  display: flex;
+  flex-direction: column;
+}
+.rightbars .layerbar .scene-tree {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 315px;
+  padding: 12px 9px;
+  gap: 9px;
+  border: 0;
+}
+.tree-heading, .tree-parent, .tree-row, .tree-row button {
+  display: flex;
+  align-items: center;
+}
+.tree-heading {
+  padding-inline: 4px;
+  gap: 7px;
+  font-size: 11px;
+}
+.tree-heading button {
+  padding: 4px;
+  margin-left: auto;
+}
+.tree-list {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #45464c transparent;
+  flex: 1;
+  margin-inline: -4px;
+  overscroll-behavior: contain;
+}
+.tree-row {
+  height: 32px;
+  border-radius: 6px;
+  padding-right: 3px;
+  font-size: 12px;
+  font-weight: 530;
+  color: #e4e4e9;
+}
+.tree-row:hover {
+  background: #ffffff0a;
+}
+.tree-row[aria-selected='true'] {
+  background: #ffb3c51a;
+  color: var(--color-primary);
+}
+.tree-row button, .tree-spacer {
+  flex: 0 0 23px;
+  height: 25px;
+  justify-content: center;
+  border-radius: 4px;
+}
+.tree-row button:disabled {
+  opacity: .35;
+}
+.tree-row button:not(.tree-name):enabled:hover, .tree-heading button:hover {
+  background: #ffffff10;
+  color: white;
+}
+.tree-row button[aria-pressed='true'] {
+  color: var(--color-primary);
+}
+.tree-row .tree-arrow, .tree-row .tree-spacer:first-child {
+  flex-basis: 15px;
+}
+.tree-arrow svg {
+  width: 12px;
+  fill: currentColor;
+}
+.tree-row .tree-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: start;
+  gap: 5px;
+  margin-right: 3px;
+}
+.tree-name span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tree-parent {
+  border-top: 1px solid var(--color-line);
+  padding-top: 10px;
+  gap: 10px;
+  color: var(--color-primary);
+  font-size: 12px;
+}
+.tree-parent select, .scene-tree input {
+  min-width: 0;
+  width: 100%;
+  background: #141519;
+  border: 1px solid var(--color-line);
+  color: #f1f1f4;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 7px 8px;
+  text-overflow: ellipsis;
+}
+.tree-parent select {
+  background: #26272d;
+}
+.tree-parent select:focus, .scene-tree input:focus {
+  outline: 1px solid var(--color-primary);
+}
+@media (max-width: 1350px) {
+  .tree-switch svg { display: none; }
+  .tree-row button, .tree-spacer { flex-basis: 19px; }
+  .tree-row svg { width: 13px; height: 13px; }
+}
