@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 // Render the real editor and texture event handlers. Only rasterization and
 // project file I/O are stubbed. The WebGL view can run without a GPU here.
-test('Alt sampling and reference images change color without painting', async () => {
+test('brush dial, advanced settings, Alt sampling and references work without unintended paint', async () => {
   const dom = new JSDOM('<body><main></main></body>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -177,6 +177,58 @@ test('Alt sampling and reference images change color without painting', async ()
     const color = () => el('[aria-label="Hex color"]').value
     const foreground = color().toLowerCase()
     assert.equal(foreground, '#ffb3c5')
+    const rotate = (options = {}) =>
+      act(() =>
+        document.body.dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'r',
+            bubbles: true,
+            cancelable: true,
+            ...options,
+          }),
+        ),
+      )
+    const dial = el('.brush-dial')
+    const degrees = () => dial.querySelector('output').textContent
+    assert.equal(el('.brush-advanced').open, false)
+    assert.ok(el('[aria-label="Random rotation"]').matches(':disabled'))
+    await act(() => el('.brush-advanced summary').click())
+    await act(() => el('.random-brush').click())
+    assert.equal(
+      el('[aria-label="Random rotation"]').matches(':disabled'),
+      false,
+    )
+    assert.equal(el('[aria-label="Random rotation slider"]').max, '180')
+    await act(() => el('.random-brush').click())
+    await rotate({ ctrlKey: true })
+    assert.equal(degrees(), '0\u00b0')
+    await rotate()
+    assert.equal(degrees(), '90\u00b0')
+    assert.ok(dial.classList.contains('shown'))
+    await mouse('pointermove', 60)
+    assert.equal(dial.style.left, '60px')
+    await rotate({ repeat: true })
+    assert.equal(degrees(), '90\u00b0')
+    await act(() =>
+      surface.dispatchEvent(
+        new window.WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -1,
+          shiftKey: true,
+        }),
+      ),
+    )
+    assert.equal(degrees(), '89\u00b0')
+    await act(() =>
+      document.body.dispatchEvent(
+        new window.MouseEvent('pointerdown', { bubbles: true }),
+      ),
+    )
+    assert.equal(dial.classList.contains('shown'), false)
+    await rotate()
+    await new Promise((resolve) => setTimeout(resolve, 1050))
+    assert.equal(dial.classList.contains('shown'), false)
     await key('keydown')
     assert.match(surface.style.cursor, /url\(/)
     assert.equal(

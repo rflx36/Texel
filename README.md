@@ -40,7 +40,11 @@ Texel uses its own mesh bake and color formulas inspired by [N-hance’s SimpleD
 
 Press **B** and open the preset button above Round and Square. The library previews marks from the same brush engine used in both views. Choose **Basic Hard** or **Basic Soft**, try **Dirt**, **Mold** or **Grunge** in Surface, or follow a path with **Dynamic Stroke** or **Stitch**. Under Particles, **Leaks**, **Rain** and **Fracture** generate trails in texture coordinates. Their direction follows the texture on each UV island. Adjust size, hardness and opacity in Brush settings. Texel remembers those controls separately for each tip in the local session.
 
-For Surface, Dynamic and Particle brushes, a sample below the preset button shows a stroke with your current settings. Hover over the texture or a mapped surface to preview the first dab in both views. Moving away clears it. The first click uses the same random pattern you saw. Selections, focus, layer opacity and blending all affect the preview. Basic Hard and Basic Soft keep their outline cursors.
+Press **R** with Brush active to turn the tip clockwise by 90°. While the dial is visible, scroll over either painting view to rotate by 5° per step, or hold **Shift** and scroll for 1° steps. The dial fades after one second of inactivity. Clicking dismisses it and paints normally. Use **Rotation** in Brush settings to enter an exact angle.
+
+Open **Advanced settings** and enable **Randomize**. Each stroke gets one rotation offset in the selected range (up to ±180°) and one shade offset (up to eight steps lighter or darker). **Shade intensity** blends from the original color at 0% to the selected shade at 100%. The hover preview uses the upcoming stroke's variation.
+
+For Surface, Dynamic and Particle brushes, a sample below the preset button shows a stroke with your current settings. Hover over the texture or a mapped surface to preview the first dab in both views. Moving away clears it. The first click uses the same random pattern you saw. Selections, focus, layer opacity and blending all affect the preview. Basic Hard and Basic Soft also preview the dab when Randomize is on.
 
 ## Reference images
 
@@ -87,6 +91,7 @@ Export used maps as individual flattened PNGs or in a ZIP. Choose **Export model
 | Shortcut | Action |
 | --- | --- |
 | D | SimpleDiffuse color layer for the model, connected mesh or face |
+| R | Rotate the brush clockwise 90° |
 | B | Brush with square or round tip, hardness, opacity and optional center-to-edge gradient |
 | E | Restore pixels from import or erase to transparency |
 | [ and ] | Decrease or increase tip size in pixels |

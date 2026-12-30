@@ -8,37 +8,11 @@ import {
   ChevronRight,
   Dices,
 } from 'lucide-react'
-import { hex, rgb, normal, gray, clamp, names, defaults } from './paint'
+import { hsv, fromHSV, shade, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
 import { Icon } from './views'
 import { BrushButton } from './BrushLibrary'
 
-function hsv(c) {
-  let [r, g, b] = rgb(c).map((x) => x / 255),
-    v = Math.max(r, g, b),
-    d = v - Math.min(r, g, b)
-  return [
-    d
-      ? 60 *
-        ((v === r
-          ? (g - b) / d + 6
-          : v === g
-            ? (b - r) / d + 2
-            : (r - g) / d + 4) %
-          6)
-      : 0,
-    v ? d / v : 0,
-    v,
-  ]
-}
-function fromHSV(h, s, v) {
-  return hex(
-    [5, 3, 1].map((n) => {
-      const k = (n + h / 60) % 6
-      return 255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))
-    }),
-  )
-}
 export function Range({
   label,
   value,
@@ -120,16 +94,10 @@ function Shades({ value, set }) {
   // picker, eyedropper or history generates a fresh set of shades.
   const anchor = useRef({ colors: [] })
   if (!anchor.current.colors.includes(value)) {
-    const [h, s, v] = hsv(value)
     const colors = [value]
     for (let i = 1; i <= 8; i++) {
-      const t = i / 9
-      const dark = fromHSV(
-        (h - 15 * t + 360) % 360,
-        s + (1 - s) * s * t,
-        v * (1 - t),
-      )
-      const light = fromHSV((h + 10 * t) % 360, s * (1 - t), v + (1 - v) * t)
+      const dark = shade(value, -i)
+      const light = shade(value, i)
       if (!colors.includes(dark) && colors.length < 9) colors.unshift(dark)
       if (!colors.includes(light) && colors.length < 9) colors.push(light)
       if (colors.length === 9) break
@@ -530,6 +498,29 @@ export default function Inspector({
                 value={cfg.opacity}
                 onChange={(opacity) => update({ opacity })}
               />
+            )}
+            {tool === 'Brush' && (
+              <>
+                <Range label="Rotation" max={359} unit="°" value={cfg.rotation}
+                  onChange={rotation => update({rotation})} />
+                <details className="brush-advanced">
+                  <summary><ChevronRight size={14} /> Advanced settings</summary>
+                  <button type="button" className="random-brush" aria-pressed={cfg.randomize}
+                    onClick={() => update({randomize: !cfg.randomize})}>
+                    <Dices size={15} /> Randomize
+                    <span aria-hidden="true" />
+                  </button>
+                  <fieldset disabled={!cfg.randomize}>
+                    <Range label="Random rotation" max={180} unit="°" value={cfg.rotationOffset}
+                      onChange={rotationOffset => update({rotationOffset})} />
+                    <Range label="Shade offset" max={8} unit="" value={cfg.shadeOffset}
+                      onChange={shadeOffset => update({shadeOffset})} />
+                    <Range label="Shade intensity" value={cfg.shadeIntensity}
+                      onChange={shadeIntensity => update({shadeIntensity})} />
+                    <p className="mt-2">Each stroke varies by up to ±{cfg.rotationOffset}° and ±{cfg.shadeOffset} shade steps.</p>
+                  </fieldset>
+                </details>
+              </>
             )}
             {tool === 'Hand' && (
               <p>Drag to pan either view. Right-drag to orbit the model. Scroll to zoom.</p>

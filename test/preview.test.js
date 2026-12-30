@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { tips } from '../src/brushes.js'
+import { tips, brushVariation } from '../src/brushes.js'
 import { previewDab } from '../src/brushPreview.js'
 import { Stroke } from '../src/paint.js'
 import { layer, compose, solid } from '../src/layers.js'
@@ -103,4 +103,100 @@ test('preview respects map edges, locked or hidden layers and basic tools', () =
   m.current.visible = true
   m.current.locked = true
   assert.equal(previewDab(m, base, point), undefined)
+})
+
+test('a 90 degree turn rotates every procedural footprint clockwise around its anchor', () => {
+  const side = 121,
+    c = 60
+  function draw(tip, rotation) {
+    const data = new Uint8ClampedArray(side * side * 4)
+    new Stroke(
+      { data, w: side, h: side, index: 0 },
+      { ...base, tip, rotation, size: 24 },
+    ).dab({ x: c, y: c })
+    return new Uint32Array(data.buffer)
+  }
+  for (const { name } of tips.filter((t) => t.spacing)) {
+    const initial = draw(name, 0),
+      turned = draw(name, 90)
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++)
+        assert.equal(
+          initial[y * side + x],
+          turned[x * side + side - 1 - y],
+          name,
+        )
+  }
+})
+
+test('rotation and shade vary per stroke, stay within range and honor intensity', () => {
+  const cfg = {
+    ...base,
+    tip: 'Basic Hard',
+    size: 1,
+    rotation: 350,
+    randomize: true,
+    rotationOffset: 23,
+    shadeOffset: 3,
+    shadeIntensity: 100,
+    opacity: 100,
+  }
+  const offsets = new Set(),
+    shades = new Set()
+  for (let seed = 0; seed < 128; seed++) {
+    const settings = { ...cfg, seed }
+    const { angle, shade } = brushVariation(settings)
+    const diff = ((angle - cfg.rotation + 540) % 360) - 180
+    assert.ok(Math.abs(diff) <= 23 && Math.abs(shade) <= 3)
+    offsets.add(diff)
+    shades.add(shade)
+    const data = new Uint8ClampedArray(20 * 4)
+    const map = { w: 20, h: 1, index: 0, data }
+    const stroke = new Stroke(map, settings)
+    stroke.dab({ x: 0, y: 0 })
+    stroke.line({ x: 0, y: 0 }, { x: 19, y: 0 })
+    assert.equal(stroke.angle, angle)
+    const pixels = new Uint32Array(data.buffer)
+    assert.equal(new Set(pixels).size, 1)
+    const disabled = new Stroke(map, { ...settings, randomize: false })
+    assert.equal(disabled.angle, 350)
+    const zero = new Stroke(map, { ...settings, shadeIntensity: 0 })
+    assert.deepEqual(zero.a, disabled.a)
+    const half = new Stroke(map, { ...settings, shadeIntensity: 50 })
+    assert.deepEqual(
+      half.a,
+      stroke.a.map((v, i) => (v + disabled.a[i]) / 2),
+    )
+  }
+  assert.ok(offsets.size > 25)
+  assert.equal(shades.size, 7)
+})
+
+test('seeded rotated hover matches the painted stroke for all brush tips', () => {
+  for (const { name } of tips) {
+    const m = scene(0),
+      p = { x: 131, y: 106 }
+    const cfg = {
+      ...base,
+      tip: name,
+      shape: 'Square',
+      rotation: 244,
+      rotationOffset: 40,
+      randomize: true,
+      shadeOffset: 5,
+      shadeIntensity: 70,
+    }
+    const patch = previewDab(m, cfg, p)
+    const preview = m.merged.slice()
+    for (let y = 0; y < patch.h; y++) {
+      const n = patch.w * 4
+      preview.set(
+        patch.data.subarray(y * n, (y + 1) * n),
+        ((patch.y + y) * m.w + patch.x) * 4,
+      )
+    }
+    new Stroke(m, cfg).dab(p)
+    compose(m)
+    assert.ok(Buffer.from(preview).equals(Buffer.from(m.merged)), name)
+  }
 })

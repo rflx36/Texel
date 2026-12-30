@@ -7,22 +7,22 @@ import { findTip } from './brushes.js'
 export function previewDab(map, cfg, point) {
   if (
     cfg.tool !== 'Brush' ||
-    !findTip(cfg.tip).spacing ||
+    (!findTip(cfg.tip).spacing && !cfg.randomize) ||
     !map.current.visible ||
     map.current.locked ||
     !map.current.opacity ||
     !cfg.opacity
   )
     return
-  const reach = Math.ceil(cfg.size * 1.15) + 1
+  // A rotated drip can extend in any direction.
+  const reach =
+    Math.ceil(
+      cfg.size * (cfg.tip === 'Leaks' ? 2.4 : cfg.tip === 'Rain' ? 1.5 : 1.15),
+    ) + 2
   const x = Math.max(0, point.x - reach),
     y = Math.max(0, point.y - reach)
   const w = Math.min(map.w, point.x + reach + 1) - x
-  const h =
-    Math.min(
-      map.h,
-      point.y + (cfg.tip === 'Leaks' ? 2 * cfg.size + 2 : reach) + 1,
-    ) - y
+  const h = Math.min(map.h, point.y + reach + 1) - y
   if (w <= 0 || h <= 0) return
   function crop(src, channels) {
     if (!src) return
@@ -56,7 +56,7 @@ export function previewDab(map, cfg, point) {
     clip: translate(cfg.clip),
     focusMask: crop(cfg.focusMask, 1),
   })
-  stroke.dab(point)
+  stroke.dab(stroke.path ? point : { x: point.x - x, y: point.y - y })
   if (!stroke.dirty) return
   compose(temp)
   return { x, y, w, h, data: temp.merged }

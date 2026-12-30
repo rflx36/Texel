@@ -1745,3 +1745,59 @@ input[type='checkbox'] {
 .ref-actions button[aria-pressed=true] { background:#ffb3c524; color:var(--color-primary); }
 .ref-actions output { display:flex; align-items:center; gap:5px; padding:0 5px; font:11px monospace; }
 .ref-actions output i { display:block; width:14px; height:14px; border-radius:3px; border:1px solid #ffffff40; }
+
+.brush-dial {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 92px;
+  height: 92px;
+  pointer-events: none;
+  z-index: 36;
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+  filter: drop-shadow(0 2px 4px #0007);
+}
+.brush-dial.shown { opacity: 1; transition-duration: 0ms; }
+.brush-dial svg { width: 100%; height: 100%; }
+.brush-dial output {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  background: #15151cec;
+  border: 1px solid #ffffff38;
+  border-radius: 6px;
+  padding: 2px 9px;
+}
+.brush-advanced { margin-top: 14px; border-top: 1px solid var(--color-line); }
+.brush-advanced summary, .random-brush {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.brush-advanced summary { padding: 13px 0 2px; list-style: none; }
+.brush-advanced summary::-webkit-details-marker { display: none; }
+.brush-advanced summary svg { color: var(--color-muted); }
+.brush-advanced[open] summary svg { transform: rotate(90deg); }
+.random-brush { width: 100%; margin-top: 12px; color: var(--color-muted); }
+.random-brush span { margin-left: auto; background: #454651; padding: 3px; border-radius: 10px; width: 30px; }
+.random-brush span::before { content: ''; display: block; border-radius: 50%; background: white; width: 12px; height: 12px; }
+.random-brush[aria-pressed=true] { color: var(--color-primary); }
+.random-brush[aria-pressed=true] span { background: var(--color-primary); }
+.random-brush[aria-pressed=true] span::before { background: #28151c; transform: translateX(12px); }
+.brush-advanced fieldset { min-width: 0; }
+.brush-advanced fieldset:disabled { opacity: .45; }
+.brush-advanced .rangefield { gap: 6px; }
+.brush-advanced .rangefield label { width: 98px; font-size: 11.5px; }
+.brush-advanced .number { width: 50px; padding-inline: 4px; }
+.brush-advanced .number input { width: 24px; }

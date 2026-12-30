@@ -65,6 +65,24 @@ function grain(x, y, seed) {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296
 }
 
+// Sample one variation for the entire gesture. Independent noise streams
+// keep the procedural pattern unchanged when adjusting either offset.
+export function brushVariation(cfg) {
+  const brush = cfg.tool === 'Brush'
+  const random = brush && cfg.randomize
+  const seed = cfg.seed ?? (random ? Math.floor(Math.random() * 2147483647) : 0)
+  const range = random ? cfg.rotationOffset || 0 : 0
+  const steps = random ? cfg.shadeOffset || 0 : 0
+  const offset = Math.floor(grain(19, 17, seed) * (2 * range + 1)) - range
+  const shade = Math.floor(grain(47, 23, seed) * (2 * steps + 1)) - steps
+  const angle = ((brush ? cfg.rotation || 0 : 0) + offset + 360) % 360
+  const radians = (angle * Math.PI) / 180
+  // Avoid rounding a boundary pixel to its neighbor at quarter turns.
+  const cos = angle % 90 ? Math.cos(radians) : Math.round(Math.cos(radians))
+  const sin = angle % 90 ? Math.sin(radians) : Math.round(Math.sin(radians))
+  return { angle, cos, sin, shade }
+}
+
 export class TipPath {
   constructor(stroke, tip) {
     this.stroke = stroke
@@ -103,6 +121,8 @@ export class TipPath {
       soft = 1 - cfg.hardness / 100
     const name = this.tip.name
     const square = cfg.shape === 'Square'
+    const { cos, sin } = stroke
+    const extent = square ? Math.abs(cos) + Math.abs(sin) : 1
     const ink = (x, y, d, opacity = 1) => {
       // Cropped hover previews still generate noise in atlas coordinates.
       x -= map.offsetX ?? 0
@@ -120,17 +140,34 @@ export class TipPath {
       square ? Math.max(Math.abs(x), Math.abs(y)) : Math.hypot(x, y)
     // Small elements still leave one pixel even on a low-resolution atlas.
     const dot = (x, y, radius, power = 1, ring = false) => {
+      // Rotate the element center, then inverse-sample its footprint.
+      // This leaves no holes at oblique angles.
+      if (stroke.angle) {
+        const dx = x - cx,
+          dy = y - cy
+        x = cx + dx * cos - dy * sin
+        y = cy + dx * sin + dy * cos
+      }
       if (radius < 0.85) {
         ink(Math.round(x), Math.round(y), 0, power * (1 - soft * 0.35))
         return
       }
-      for (let j = Math.ceil(y - radius); j <= y + radius; j++)
-        for (let i = Math.ceil(x - radius); i <= x + radius; i++) {
-          const d = metric(i - x, j - y) / radius
+      const reach = radius * extent
+      for (let j = Math.ceil(y - reach); j <= y + reach; j++)
+        for (let i = Math.ceil(x - reach); i <= x + reach; i++) {
+          const dx = i - x,
+            dy = j - y
+          const d = metric(dx * cos + dy * sin, dy * cos - dx * sin) / radius
           if (d >= 1) continue
           const strength = ring
             ? (0.32 + 0.68 * Math.exp(-35 * (d - 0.68) ** 2)) *
-              (0.55 + 0.45 * grain(i, j, seed))
+              (0.55 +
+                0.45 *
+                  grain(
+                    Math.round(cx + (i - cx) * cos + (j - cy) * sin),
+                    Math.round(cy + (j - cy) * cos - (i - cx) * sin),
+                    seed,
+                  ))
             : 1
           ink(i, j, d, power * strength)
         }
@@ -173,9 +210,14 @@ export class TipPath {
       }
     } else if (name === 'Grunge') {
       const cell = Math.max(2, size / 7)
-      for (let y = Math.ceil(cy - r); y <= cy + r; y++)
-        for (let x = Math.ceil(cx - r); x <= cx + r; x++) {
-          const d = metric(x - cx, y - cy) / r
+      const reach = r * extent
+      for (let j = Math.ceil(cy - reach); j <= cy + reach; j++)
+        for (let i = Math.ceil(cx - reach); i <= cx + reach; i++) {
+          const dx = (i - cx) * cos + (j - cy) * sin,
+            dy = (j - cy) * cos - (i - cx) * sin
+          const x = Math.round(cx + dx),
+            y = Math.round(cy + dy)
+          const d = metric(dx, dy) / r
           if (d >= 1) continue
           const macro = grain(
             Math.floor((x + y * 0.42) / cell),
@@ -188,7 +230,7 @@ export class TipPath {
             seed,
           )
           const value = macro * 0.48 + scratch * 0.3 + grain(x, y, seed) * 0.45
-          if (value > 0.51) ink(x, y, d, Math.min(1, (value - 0.51) * 2.6))
+          if (value > 0.51) ink(i, j, d, Math.min(1, (value - 0.51) * 2.6))
         }
       dot(cx, cy, 0.5, 0.52)
     } else if (name === 'Dynamic Stroke') {

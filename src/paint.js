@@ -1,4 +1,4 @@
-import { findTip, TipPath } from './brushes.js'
+import { findTip, TipPath, brushVariation } from './brushes.js'
 
 export const names = ['Base Color', 'Normal', 'Roughness', 'Metallic']
 export const suffix = ['BaseColor', 'NormalGL', 'Roughness', 'Metalness']
@@ -16,6 +16,49 @@ export const rgb = (s) =>
     .match(/../g)
     .map((v) => parseInt(v, 16))
 export const gray = (x) => hex([x, x, x])
+export function hsv(c) {
+  let [r, g, b] = rgb(c).map((x) => x / 255),
+    v = Math.max(r, g, b),
+    d = v - Math.min(r, g, b)
+  return [
+    d
+      ? 60 *
+        ((v === r
+          ? (g - b) / d + 6
+          : v === g
+            ? (b - r) / d + 2
+            : (r - g) / d + 4) %
+          6)
+      : 0,
+    v ? d / v : 0,
+    v,
+  ]
+}
+export function fromHSV(h, s, v) {
+  return hex(
+    [5, 3, 1].map((n) => {
+      const k = (n + h / 60) % 6
+      return 255 * v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))
+    }),
+  )
+}
+
+// Use the same hue and value steps as the color panel's shade ramp.
+export function shade(value, offset) {
+  const [h, s, v] = hsv(value)
+  const t = Math.abs(offset) / 9
+  return offset < 0
+    ? fromHSV((h - 15 * t + 360) % 360, s + (1 - s) * s * t, v * (1 - t))
+    : fromHSV((h + 10 * t) % 360, s * (1 - t), v + (1 - v) * t)
+}
+
+function strokeColor(color, offset, intensity) {
+  const base = rgb(color)
+  if (!offset || !intensity) return base
+  const target = rgb(shade(color, offset))
+  return base.map((v, i) => v + ((target[i] - v) * intensity) / 100)
+}
+
 export function normal(x, y) {
   const len = Math.max(1, Math.hypot(x, y))
   return hex(
@@ -75,8 +118,16 @@ export class Stroke {
     this.map = map
     this.cfg = settings
     this.before = map.data.slice()
-    this.a = rgb(settings.color)
-    this.b = rgb(settings.end)
+    const variation = brushVariation(settings)
+    this.angle = variation.angle
+    this.cos = variation.cos
+    this.sin = variation.sin
+    this.a = strokeColor(
+      settings.color,
+      variation.shade,
+      settings.shadeIntensity,
+    )
+    this.b = strokeColor(settings.end, variation.shade, settings.shadeIntensity)
     this.area = settings.selection || { x: 0, y: 0, w: map.w, h: map.h }
     this.dirty = false
     this.left = map.w
@@ -84,7 +135,8 @@ export class Stroke {
     this.right = 0
     this.bottom = 0
     const tip = findTip(settings.tip)
-    if (settings.tool === 'Brush' && tip.spacing) this.path = new TipPath(this, tip)
+    if (settings.tool === 'Brush' && tip.spacing)
+      this.path = new TipPath(this, tip)
   }
   paint(x, y, amount = 1, t = 0) {
     const { map: m, cfg: s } = this
@@ -129,21 +181,28 @@ export class Stroke {
     let { size, hardness, shape } = this.cfg
     const r = size / 2,
       off = size % 2 === 0 ? 0.5 : 0
+    const extent =
+      shape === 'Square' ? r * (Math.abs(this.cos) + Math.abs(this.sin)) : r
     this.cover ??= new Uint8Array(this.map.w * this.map.h)
     for (
-      let y = Math.max(0, p.y - Math.floor(r));
-      y < Math.min(this.map.h, p.y + Math.ceil(r));
+      let y = Math.max(0, Math.ceil(p.y - off - extent));
+      y < Math.min(this.map.h, Math.ceil(p.y - off + extent));
       y++
     )
       for (
-        let x = Math.max(0, p.x - Math.floor(r));
-        x < Math.min(this.map.w, p.x + Math.ceil(r));
+        let x = Math.max(0, Math.ceil(p.x - off - extent));
+        x < Math.min(this.map.w, Math.ceil(p.x - off + extent));
         x++
       ) {
-        const dx = Math.abs(x - p.x + off),
-          dy = Math.abs(y - p.y + off)
+        const dx = x - p.x + off,
+          dy = y - p.y + off
         const d =
-          (shape === 'Square' ? Math.max(dx, dy) : Math.hypot(dx, dy)) / r
+          (shape === 'Square'
+            ? Math.max(
+                Math.abs(dx * this.cos + dy * this.sin),
+                Math.abs(dy * this.cos - dx * this.sin),
+              )
+            : Math.hypot(dx, dy)) / r
         if (d >= 1) continue
         const alpha =
           hardness === 100 ? 1 : clamp((1 - d) / (1 - hardness / 100))

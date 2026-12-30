@@ -61,6 +61,7 @@ function Preview({ tip, small = false }) {
 function StrokePreview({ cfg, index, tip }) {
   const ref = useRef()
   const { size, shape, color, end, opacity, hardness, gradientBrush } = cfg
+  const { rotation, randomize, rotationOffset, shadeOffset, shadeIntensity } = cfg
   const w = Math.max(80, size * 5)
   const h = Math.round(w / 2.5)
   useLayoutEffect(() => {
@@ -77,17 +78,18 @@ function StrokePreview({ cfg, index, tip }) {
         opacity,
         hardness,
         gradientBrush,
+        rotation, randomize, rotationOffset, shadeOffset, shadeIntensity,
         seed: 43823,
       },
     )
     const drip = tip.name === 'Leaks' || tip.name === 'Rain'
-    const pad = Math.ceil(Math.max(w * 0.08, size * 0.66))
+    const pad = Math.ceil(Math.max(w * 0.08, size * (drip ? 1.1 : 0.66)))
     let previous
     for (let x = pad; x <= w - pad; x += Math.max(1, Math.floor(size / 12))) {
       const phase = (x - pad) / (w - 2 * pad)
       const y = Math.round(
         h *
-          ((drip ? 0.24 : 0.5) + (drip ? 0.05 : 0.14) * Math.sin(phase * 6.28)),
+          (0.5 - (drip ? 0.26 * stroke.cos : 0) + (drip ? 0.05 : 0.14) * Math.sin(phase * 6.28)),
       )
       if (previous) stroke.line(previous, { x, y })
       else stroke.dab({ x, y })
@@ -106,6 +108,7 @@ function StrokePreview({ cfg, index, tip }) {
     opacity,
     hardness,
     gradientBrush,
+    rotation, randomize, rotationOffset, shadeOffset, shadeIntensity,
   ])
   return (
     <canvas

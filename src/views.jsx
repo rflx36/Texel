@@ -821,7 +821,8 @@ export function TextureView({ project, paint, change, tool, patch }) {
               />
             )
           )}
-          <div ref={paint.linked} className="linked" />
+          <div ref={paint.linked} className="linked"
+            style={{transform: tool === 'Brush' ? 'rotate(' + paint.brushAngle + 'deg)' : undefined}} />
         </div>
         {['Brush', 'Eraser'].includes(tool) && (
           <div
@@ -830,6 +831,7 @@ export function TextureView({ project, paint, change, tool, patch }) {
             style={{
               width: cfg.size * scale,
               height: cfg.size * scale,
+              transform: tool === 'Brush' ? 'rotate(' + paint.brushAngle + 'deg)' : undefined,
               borderRadius: cfg.shape === 'Round' ? '50%' : 0,
             }}
           />

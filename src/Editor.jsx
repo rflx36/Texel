@@ -37,7 +37,8 @@ import { capture, swapSnapshot } from './session'
 import { useAutosave } from './useAutosave'
 import Inspector from './Inspector'
 import BrushLibrary from './BrushLibrary'
-import { findTip } from './brushes'
+import BrushDial from './BrushDial'
+import { brushVariation, findTip } from './brushes'
 import { createBrushPreview } from './brushPreview'
 import { prepareDiffuse, prepareUpgrade } from './diffuse'
 import { materialDefaults, shadeLayer } from './bake'
@@ -83,6 +84,11 @@ const preset = {
   size: 4,
   shape: 'Square',
   gradient: 'Linear',
+  rotation: 0,
+  randomize: false,
+  rotationOffset: 0,
+  shadeOffset: 0,
+  shadeIntensity: 100,
   erase: 'Restore',
   contiguous: true,
   tolerance: 0,
@@ -290,9 +296,11 @@ export default function Editor({ logo, keys, project, close, help }) {
   )
   cfg.focusMask = region?.mask
   const stamp = React.useMemo(createBrushPreview, [])
-  const stampSeed = useRef(null)
+  const [stampSeed, setStampSeed] = useState(() => Math.floor(Math.random() * 2147483647))
   const stampPoint = useRef(null)
-  const textured = active === 'Brush' && !!findTip(cfg.tip).spacing && !picking && !dialog && !help
+  const dial = useRef(null)
+  const brushActive = active === 'Brush' && !picking && !dialog && !help && !busy
+  const textured = brushActive && (!!findTip(cfg.tip).spacing || cfg.randomize)
   function clearStamp() {
     stampPoint.current = null
     stamp.clear()
@@ -302,15 +310,15 @@ export default function Editor({ logo, keys, project, close, help }) {
         (region && (!region.mask[p.y * map.w + p.x] || (is3D && !region.selected.has(p.face)))))
       return clearStamp()
     stampPoint.current = { p, is3D }
-    stampSeed.current ??= Math.floor(Math.random() * 2147483647)
     const clip = is3D && project.creator && !region ? box(p.face.points) : null
-    stamp.show(map, { ...cfg, clip, seed: stampSeed.current }, p)
+    stamp.show(map, { ...cfg, clip, seed: stampSeed }, p)
   }
   React.useLayoutEffect(() => {
     if (stampPoint.current) previewStamp(stampPoint.current.p, stampPoint.current.is3D)
     return stamp.clear
-  }, [stamp, textured, cfg.size, cfg.tip, cfg.opacity, cfg.shape, cfg.hardness,
-      cfg.color, cfg.end, cfg.gradientBrush, region, selection])
+  }, [stamp, stampSeed, textured, cfg.size, cfg.tip, cfg.opacity, cfg.shape, cfg.hardness,
+      cfg.color, cfg.end, cfg.gradientBrush, region, selection, cfg.rotation,
+      cfg.randomize, cfg.rotationOffset, cfg.shadeOffset, cfg.shadeIntensity])
   React.useLayoutEffect(() => clearStamp, [stamp, map, version, view])
   function toggleFocus() {
     if (gesture.current) return
@@ -798,8 +806,8 @@ export default function Editor({ logo, keys, project, close, help }) {
       e.target.setPointerCapture(e.pointerId)
       if (is3D && project.creator && !region) cfg.clip = box(p.face.points)
       if (textured) {
-        cfg.seed = stampSeed.current ?? undefined
-        stampSeed.current = null
+        cfg.seed = stampSeed
+        setStampSeed(Math.floor(Math.random() * 2147483647))
       }
       const stroke = tool === 'Marquee' ? null : new Stroke(map, cfg)
       gesture.current = {
@@ -1001,6 +1009,8 @@ export default function Editor({ logo, keys, project, close, help }) {
         else return
       } else if (key === ' ') {
         hold(true)
+      } else if (key === 'r' && brushActive && !e.altKey) {
+        if (!e.repeat) dial.current?.turn(90)
       } else if (key === 'f') {
         if (!e.repeat) toggleFocus()
       } else if (key === 'x') swapColors()
@@ -1052,6 +1062,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       record(c)
     },
     stamp,
+    brushAngle: gesture.current?.stroke?.angle ?? brushVariation({ ...cfg, seed: stampSeed }).angle,
     map,
     cfg,
     selection,
@@ -1320,6 +1331,8 @@ export default function Editor({ logo, keys, project, close, help }) {
           </aside>
         </div>
       </div>
+      <BrushDial ref={dial} active={brushActive} angle={cfg.rotation}
+        onChange={rotation => update({rotation})} />
       <i ref={marker} className="modelmarker" />
       {sample && (
         <div
