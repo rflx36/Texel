@@ -231,3 +231,54 @@ test('shared mode grows the secondary first, then uses one full atlas, then a la
     )
   }
 })
+
+test('large islands get both pages before 80 small details can force an upgrade', () => {
+  const sizes = [
+    [24, 24],
+    [11, 11],
+    [16, 8],
+    [8, 15],
+    ...Array(80).fill([1, 1]),
+  ]
+  const data = new Uint8ClampedArray(64 * 64 * 4)
+  const faces = sizes.map(([w, h], i) => {
+    const x = [0, 28, 44, 0][i] ?? i % 60
+    const y = i < 3 ? 0 : i === 3 ? 26 : 48 + Math.floor(i / 60)
+    data[(y * 64 + x) * 4] = i + 1
+    return {
+      mesh: {},
+      points: [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h],
+      ],
+      corners: [0, 1, 2, 0, 2, 3],
+    }
+  })
+  const project = {
+    maps: [{ w: 64, h: 64, layers: [{ data, original: data }] }],
+    faces,
+  }
+  for (const shrink of [false, true]) {
+    const plan = planAtlas(project, shrink, 0, true)
+    assert.deepEqual([plan.width, plan.height], [48, 32])
+    assert.equal(plan.moves.length, 84)
+    assert.equal(
+      plan.moves.find((m) => m.from.faces.includes(faces[1])).to.x,
+      32,
+    )
+    const seen = new Set()
+    for (const { from, to } of plan.moves) {
+      const right = to.x >= 32
+      assert.ok(to.x + from.w <= (right ? 48 : 32))
+      assert.ok(to.y + from.h <= (right ? 16 : 32))
+      for (let y = 0; y < from.h; y++)
+        for (let x = 0; x < from.w; x++) {
+          const key = (to.y + y) * 48 + to.x + x
+          assert.ok(!seen.has(key))
+          seen.add(key)
+        }
+    }
+  }
+})

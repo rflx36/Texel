@@ -117,6 +117,19 @@ export function place(order, width, height, reserved = [], padding = 0) {
     order.some((g) => g.w + 2 * padding > width || g.h + 2 * padding > height)
   )
     return null
+  const insert = pagePlacer(width, height, reserved, padding)
+  const moves = []
+  for (const from of order) {
+    const to = insert(from)
+    if (!to) return null
+    moves.push({ from, to })
+  }
+  return moves
+}
+
+// Keep a live occupancy grid for each page so a failed placement can
+// immediately try the other page without repacking prior islands.
+function pagePlacer(width, height, reserved, padding) {
   const grid = new Uint16Array(width * height)
   // Reserve both islands' margins around each occupied scanline.
   function block(x, y, w) {
@@ -133,8 +146,7 @@ export function place(order, width, height, reserved = [], padding = 0) {
   for (const group of reserved)
     for (const { x, y, w } of group.runs) block(x, y, w)
   const starts = new Map()
-  const moves = []
-  for (const from of order) {
+  return function insert(from) {
     const key = from.area === from.w * from.h ? from.w * 8192 + from.h : null
     const start = starts.get(key) ?? padding * width + padding
     let to
@@ -166,13 +178,13 @@ export function place(order, width, height, reserved = [], padding = 0) {
       const x = to.x + r.x - from.x
       block(x, to.y + r.y - from.y, r.w)
     }
-    moves.push({ from, to })
+    return to
   }
-  return moves
 }
 
-function layout(groups, width, height, padding) {
+function layout(groups, width, height, padding, prioritizeArea = false) {
   const orders = [
+    ...(prioritizeArea ? [groups.slice().sort(byFootprint)] : []),
     groups,
     groups.slice().sort((a, b) => b.w - a.w || b.h - a.h),
     groups.slice().sort((a, b) => b.area - a.area),
@@ -276,6 +288,65 @@ function meshBundles(groups) {
   )
 }
 
+function byFootprint(a, b) {
+  return (
+    b.area - a.area ||
+    b.w * b.h - a.w * a.h ||
+    Math.max(b.w, b.h) - Math.max(a.w, a.h)
+  )
+}
+
+function packLargestFirst(bundles, eligible, full, padding) {
+  const flexible = new Set(eligible)
+  const islands = []
+  for (const bundle of bundles)
+    for (const group of bundle.groups) islands.push({ bundle, group })
+  const orders = [
+    byFootprint,
+    // Squarer islands cannot use the narrow strips left by a large UV.
+    (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || byFootprint(a, b),
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || byFootprint(a, b),
+  ]
+  for (const compare of orders) {
+    const pages = atlasPages(full).map((p) => ({
+      ...p,
+      capacity: p.w * p.h,
+      load: 0,
+      insert: pagePlacer(p.w, p.h, [], padding),
+    }))
+    const [primary, secondary] = pages
+    const assigned = new Map()
+    const moves = []
+    islands.sort((a, b) => compare(a.group, b.group))
+    for (const { bundle, group } of islands) {
+      let page = assigned.get(bundle)
+      let to
+      if (page) to = page.insert(group)
+      else {
+        // Reserve the entire mesh's area on its first island. Its smaller
+        // islands wait their turn alongside the other meshes' details.
+        const preferSecond =
+          primary.load / primary.capacity > secondary.load / secondary.capacity
+        const choices = preferSecond ? [secondary, primary] : pages
+        for (const candidate of choices) {
+          if (candidate === secondary && !flexible.has(bundle)) continue
+          if (candidate.load + bundle.area > candidate.capacity) continue
+          to = candidate.insert(group)
+          if (!to) continue
+          page = candidate
+          assigned.set(bundle, page)
+          page.load += bundle.area
+          break
+        }
+      }
+      if (!to) break
+      moves.push({ from: group, to: { x: page.x + to.x, y: to.y } })
+    }
+    if (moves.length === islands.length && secondary.load && primary.load)
+      return { width: primary.w + secondary.w, height: primary.h, full, moves }
+  }
+}
+
 function splitLayout(bundles, full, padding, used) {
   const a = full.w / 2,
     b = full.h / 2
@@ -299,8 +370,9 @@ function splitLayout(bundles, full, padding, used) {
       ),
   )
   if (!eligible.length) return
-  // Favor small meshes on the secondary page. Retry different partitions
-  // when bounding shapes or reserved margins defeat the area estimate.
+  const packed = packLargestFirst(bundles, eligible, full, padding)
+  if (packed) return packed
+  // Retry whole-mesh partitions before allowing a resolution increase.
   let attempts = 0
   function tryPack(chosen, area) {
     if (
@@ -317,9 +389,9 @@ function splitLayout(bundles, full, padding, used) {
       const target = chosen.has(bundle) ? small : large
       for (const g of bundle.groups) target.push(g)
     }
-    const right = layout(small, second.w, second.h, padding)
+    const right = layout(small, second.w, second.h, padding, true)
     if (!right) return
-    const left = layout(large, a, b, padding)
+    const left = layout(large, a, b, padding, true)
     if (!left) return
     return {
       width: a + second.w,
@@ -332,7 +404,7 @@ function splitLayout(bundles, full, padding, used) {
   }
   const wanted = Math.max(used / (full.equal ? 2 : 5), used - primary)
   const ascending = eligible.slice().reverse()
-  for (const order of [ascending, eligible]) {
+  for (const order of [eligible, ascending]) {
     const chosen = new Set()
     let area = 0
     for (const s of order) {
