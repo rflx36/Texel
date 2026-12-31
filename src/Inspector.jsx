@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   Dices,
+  Layers,
 } from 'lucide-react'
 import { hsv, fromHSV, shade, rgb, normal, gray, clamp, names, defaults } from './paint'
 import { Button } from './components/ui/button'
@@ -196,7 +197,7 @@ function ColorInput({ value, set, label = 'Hex color' }) {
     </div>
   )
 }
-function Values({ index, value, set }) {
+function Values({ index, value, set, valueLabel = 'Value' }) {
   const [x, y] = rgb(value)
   if (index === 0)
     return (
@@ -269,7 +270,7 @@ function Values({ index, value, set }) {
         <span>{index === 2 ? 'Matte' : 'Metal'}</span>
       </div>
       <Range
-        label="Value"
+        label={valueLabel}
         max={255}
         value={x}
         unit=""
@@ -346,7 +347,58 @@ function DiffuseControls({ material, change, editing, startFill, apply, cfg, fac
     </div>
   )
 }
+function MaterialBrush({ options = {}, update, colors, setColor, index, toBaseColor }) {
+  return (
+    <div className="material-brush">
+      <button type="button" className="random-brush" aria-pressed={!!options.enabled}
+        onClick={() => update({ enabled: !options.enabled })}>
+        <Layers /> Material Brush <span aria-hidden="true" />
+      </button>
+      {options.enabled && (
+        <>
+          {index === 0 ? (
+            <p>Paint these maps together with Base Color.</p>
+          ) : (
+            <Button size="sm" variant="outline" className="mt-2 w-full" onClick={toBaseColor}>
+              Paint on Base Color
+            </Button>
+          )}
+          {[1, 2, 3].map(i => {
+            const label = i === 1 ? 'Normals' : names[i]
+            const color = colors[i][0]
+            const set = value => setColor(i, i === 1 ? value : gray(rgb(value)[0]))
+            return (
+              <div key={i} className="material-channel">
+                <button type="button" className="random-brush" aria-pressed={!!options[i]}
+                  onClick={() => update({ [i]: !options[i] })}>
+                  <i aria-hidden="true" style={{ background: color }} />
+                  {label}
+                  <span aria-hidden="true" />
+                </button>
+                {options[i] && (
+                  <div role="group" aria-label={label + ' settings'}>
+                    <div className="material-color">
+                      {i === 1 ? 'Direction' : 'Grayscale'}
+                      <ColorInput label={label + ' hex'} value={color} set={set} />
+                    </div>
+                    <Values index={i} value={color} set={set} valueLabel={label} />
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function Inspector({
+  materialBrush,
+  updateMaterialBrush,
+  channelColors,
+  setMaterialColor,
+  toBaseColor,
   material,
   changeMaterial,
   editingFill,
@@ -519,6 +571,8 @@ export default function Inspector({
                       onChange={shadeIntensity => update({shadeIntensity})} />
                     <p className="mt-2">Each stroke varies by up to ±{cfg.rotationOffset}° and ±{cfg.shadeOffset} shade steps.</p>
                   </fieldset>
+                  <MaterialBrush options={materialBrush} update={updateMaterialBrush}
+                    colors={channelColors} setColor={setMaterialColor} index={index} toBaseColor={toBaseColor} />
                 </details>
               </>
             )}

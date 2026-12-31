@@ -1,6 +1,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 import { applyHierarchy } from './sceneTree.js'
 import { syncUV } from './atlas.js'
+import { swap } from './paint.js'
 import { layer } from './layers.js'
 
 export function capture(project, map, type) {
@@ -34,6 +35,17 @@ export function swapSnapshot(project, item) {
   const current = capture(project, item.map, item.type)
   applySnapshot(project, item.before)
   item.before = current
+}
+
+export function swapPaint(project, item) {
+  for (const patch of [item, ...(item.channels ?? [])]) {
+    if (patch.before) swapSnapshot(project, patch)
+    else {
+      patch.map.active = patch.layer
+      swap(patch)
+      patch.map.update()
+    }
+  }
 }
 
 // History layers can share their pixel arrays with the current stack. Store
@@ -73,7 +85,8 @@ export function encodeSession(project, history, ui) {
       }),
     }
   }
-  const entry = ({ map, before, data, ...rest }) => ({
+  const entry = ({ map, before, data, channels, ...rest }) => ({
+    ...(channels && { channels: channels.map(entry) }),
     ...rest,
     map: map.index,
     ...(before ? { before: snapshot(before) } : { data: pixels(data) }),
@@ -142,8 +155,9 @@ export async function decodeSession(bytes, openProject) {
       points: points?.map((i) => (i === null ? null : state.shapes[i])),
     }
   }
-  function entry({ map, before, data, ...rest }) {
+  function entry({ map, before, data, channels, ...rest }) {
     return {
+      ...(channels && { channels: channels.map(entry) }),
       ...rest,
       map: project.maps[map],
       ...(before

@@ -170,6 +170,7 @@ export class Stroke {
       if (m.index === 1) normalize(d.subarray(i, i + 3))
       d[i + 3] = 255 * alpha
     }
+    this.onPaint?.(x, y, k)
     this.dirty = true
     this.left = Math.min(x, this.left)
     this.right = Math.max(x, this.right)

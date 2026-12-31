@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react'
-import { setNavigation } from './navigation.js'
+import { frameSelection, setNavigation, updateClipping, zoomTexture } from './navigation.js'
 import { faceEdges } from './topology'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -79,8 +79,6 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     node.prepend(canvas)
     const controls = new OrbitControls(camera, canvas)
     controls.enablePan = true
-    controls.minDistance = 0.12
-    controls.maxDistance = 95
     const gridObj = new T.GridHelper(34, 54, 0x81858e, 0x868994)
     gridObj.material.transparent = true
     gridObj.material.opacity = 0.125
@@ -188,6 +186,23 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       controls.update()
       render()
     }
+    function rememberCamera() {
+      if (manual && !preview)
+        nav.camera = {
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+        }
+    }
+    function centerFocus() {
+      const region = latest.current.paint?.region
+      if (first || preview || !region || nav.framed === region.key) return
+      project.model.updateMatrixWorld(true)
+      frameSelection(controls, region.selected)
+      manual = true
+      nav.framed = region.key
+      rememberCamera()
+      render()
+    }
     function resize() {
       const w = node.clientWidth,
         h = node.clientHeight
@@ -205,6 +220,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         reset()
         first = false
       }
+      centerFocus()
       render()
     }
     function pick(x, y) {
@@ -231,20 +247,20 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         face: hit.object.faceLookup[hit.faceIndex],
       }
     }
-    api.current = { render, reset, pick, controls, gridObj, plain, raw, ghosts }
+    api.current = { render, reset, pick, controls, gridObj, plain, raw, ghosts, centerFocus }
     controls.addEventListener('start', () => {
       manual = true
     })
     const observer = new ResizeObserver(resize)
     observer.observe(node)
-    controls.addEventListener('change', () => {
-      if (manual && !preview)
-        nav.camera = {
-          position: camera.position.toArray(),
-          target: controls.target.toArray(),
-        }
+    function cameraChanged() {
+      updateClipping(controls)
+      rememberCamera()
       render()
-    })
+    }
+    controls.addEventListener('change', cameraChanged)
+    // Tiny wheel steps can fall below OrbitControls' change-event threshold.
+    controls.addEventListener('end', cameraChanged)
     resize()
     return () => {
       observer.disconnect()
@@ -266,6 +282,9 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       api.current = null
     }
   }, [project, preview])
+  useLayoutEffect(() => {
+    api.current?.centerFocus()
+  }, [project, paint?.region?.key])
   useLayoutEffect(() => {
     const region = paint?.region
     if (!region) return
@@ -635,10 +654,7 @@ export function TextureView({ project, paint, change, tool, patch }) {
     nav.showRefs = showRefs
   }, [view, wire, nav, showRefs])
   function zoom(f, x = 0, y = 0) {
-    set((v) => {
-      let z = clamp(v.z * f, 0.25, 80)
-      return { z, x: x + ((v.x - x) * z) / v.z, y: y + ((v.y - y) * z) / v.z }
-    })
+    set((v) => zoomTexture(v, f, x, y))
   }
   function pick(x, y) {
     const b = canvas.current.getBoundingClientRect()

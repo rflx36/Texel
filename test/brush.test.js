@@ -1,4 +1,5 @@
-import { BoxGeometry, Group, Mesh } from 'three'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
+import { installStack, solid } from '../src/layers.js'
 import { setupFaces } from '../src/atlas.js'
 import { JSDOM } from 'jsdom'
 import { build } from 'esbuild'
@@ -29,6 +30,8 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     'MutationObserver',
   ])
     globalThis[name] = window[name]
+  globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window)
+  globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window)
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = class {
     constructor(callback) {
@@ -89,6 +92,31 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     },
     plugins: [
       {
+        name: 'renderer-stub',
+        setup(b) {
+          b.onResolve({ filter: /^three$/ }, ({ importer }) =>
+            importer.endsWith('views.jsx') ? { path: 'three', namespace: 'graphics' } : undefined)
+          b.onLoad({ filter: /.*/, namespace: 'graphics' }, () => ({
+            resolveDir: process.cwd(),
+            contents: `
+              export * from 'three'
+              export class WebGLRenderer {
+                domElement = document.createElement('canvas')
+                shadowMap = {}
+                setPixelRatio() {}
+                setSize() {}
+                render() {}
+                dispose() {}
+              }
+              export class PMREMGenerator {
+                fromScene() { return {texture:{}, dispose(){}} }
+                dispose() {}
+              }
+            `,
+          }))
+        },
+      },
+      {
         name: 'file-stub',
         setup(b) {
           b.onResolve({ filter: /^\.\/project$/ }, () => ({
@@ -133,6 +161,7 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     canvas: document.createElement('canvas'),
     index: 0,
     merged: data,
+    update() {},
     data,
     layers: [layer],
     current: layer,
@@ -143,7 +172,10 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     faces: [],
     name: 'Test',
     triangles: 1,
-    maps: [map],
+    maps: [map, ...[1, 2, 3].map(index => installStack({
+      index, w: 2, h: 1, texture: {}, canvas: document.createElement('canvas'),
+      stats: { unique: 1, bits: 1, palette: [] },
+    }, {width: 2, height: 1, data: solid(2, 1, index)}))],
     restored: { ui: { view: '2D' } },
   }
   const body = new Mesh(new BoxGeometry().toNonIndexed())
@@ -230,6 +262,36 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     assert.equal(el('.brush-advanced').open, false)
     assert.ok(el('[aria-label="Random rotation"]').matches(':disabled'))
     await act(() => el('.brush-advanced summary').click())
+    const master = '.material-brush > button'
+    assert.equal(el(master).getAttribute('aria-pressed'), 'false')
+    await clickTree(master)
+    const switches = [...document.querySelectorAll('.material-channel > button')]
+    assert.deepEqual(switches.map(b => b.textContent.trim()), ['Normals','Roughness','Metallic'])
+    assert.ok(switches.every(b => b.getAttribute('aria-pressed') === 'false'))
+    for (const button of switches) await act(() => button.click())
+    assert.ok(el('.material-channel .normalpick'))
+    assert.equal(document.querySelectorAll('.material-channel .graybar').length, 2)
+    await act(() => switches[0].click())
+    const paintEvent = type => act(() => {
+      const e = new window.MouseEvent(type, {clientX: 25, clientY: 50, button: 0, bubbles: true, cancelable: true})
+      Object.assign(e, {pointerId: 21, pointerType: 'mouse'})
+      surface.dispatchEvent(e)
+    })
+    await paintEvent('pointerdown')
+    await paintEvent('pointerup')
+    assert.deepEqual([...map.data.slice(0,3)], [255,179,197])
+    assert.equal(project.maps[2].data[0], 51)
+    assert.equal(project.maps[3].data[0], 255)
+    await clickTree('[aria-label="Undo (Ctrl Z)"]')
+    assert.deepEqual([...map.data], [255,0,0,255,0,0,255,255])
+    assert.equal(project.maps[2].data[0], 191)
+    assert.equal(project.maps[3].data[0], 0)
+    await paintEvent('pointerdown')
+    await paintEvent('pointercancel')
+    assert.equal(project.maps[3].data[0], 0)
+    await clickTree(master)
+    assert.ok(!el('.material-channel'))
+
     await act(() => el('.random-brush').click())
     assert.equal(
       el('[aria-label="Random rotation"]').matches(':disabled'),
@@ -414,6 +476,55 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     await click('Remove reference')
     assert.equal(all('.ref-image').length, 2)
     assert.equal(all('.ref-empty').length, 1)
+
+    // Run the real 3D view and OrbitControls with only GPU drawing stubbed.
+    Object.defineProperties(window.HTMLElement.prototype, {
+      clientWidth: { value: 720 },
+      clientHeight: { value: 640 },
+    })
+    project.clay = new MeshStandardMaterial()
+    project.material = new MeshStandardMaterial()
+    map.texture = { image: map.canvas }
+    project.baseY = -1
+    arm.position.set(2, 1, 0)
+    project.model.updateMatrixWorld(true)
+    await clickTree('.mode button:first-child')
+    await clickTree('.tree-switch button:last-child')
+    await click('Focus Arm')
+    assert.deepEqual(project.nav.camera.target, [2, 1, 0])
+    const initial = structuredClone(project.nav.camera)
+    await act(() => el('.scene .surface canvas').dispatchEvent(
+      new window.WheelEvent('wheel', {deltaY: -100, bubbles: true, cancelable: true})))
+    const close = structuredClone(project.nav.camera)
+    assert.notDeepEqual(close.position, initial.position)
+    await click('Focus (F)')
+    assert.deepEqual(project.nav.camera, close)
+    await clickTree('.mode button:nth-child(3)')
+    await clickTree('.mode button:first-child')
+    assert.deepEqual(project.nav.camera, close)
+    await click('Focus Arm')
+    assert.deepEqual(project.nav.camera.target, [2, 1, 0])
+    assert.notDeepEqual(project.nav.camera.position, close.position)
+
+    await clickTree(master)
+    await clickTree('[aria-label="Metallic settings"] [aria-label="Pick #b6b6b6"]')
+    for (const type of ['pointerdown', 'pointerup']) {
+      await act(() => {
+        const event = new window.MouseEvent(type, {
+          clientX: 50, clientY: 50, button: 0, bubbles: true, cancelable: true,
+        })
+        Object.assign(event, {pointerId: 28, pointerType: 'mouse'})
+        el('.scene .surface canvas').dispatchEvent(event)
+      })
+    }
+    const painted = [0, 4].find(i => project.maps[3].data[i] === 182)
+    assert.notEqual(painted, undefined)
+    assert.equal(project.maps[2].data[painted], 51)
+    assert.deepEqual([...map.data.slice(painted, painted + 3)], [17, 34, 51])
+    await click('Undo (Ctrl Z)')
+    assert.deepEqual([...map.data], [255, 0, 0, 255, 0, 0, 255, 255])
+    assert.equal(project.maps[3].data[painted], 0)
+    assert.equal(project.maps[2].data[painted], 191)
   } finally {
     if (root) await act(() => root.unmount())
     window.close()

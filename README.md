@@ -74,9 +74,17 @@ If map sizes differ, **UV → Texture atlas** lists the mismatches. Remove each 
 
 **Magic wand** selects similar pixels. Tolerance sets the maximum difference per RGBA channel. Turn off contiguous mode for disconnected matches. Shift-click adds and Alt-click subtracts. Feather softens the mask in pixels and adjusts the existing selection. Switch to a paint tool to use the selection.
 
+## Material Brush
+
+Open **Brush > Advanced settings > Material Brush**. Enable **Normals**, **Roughness** or **Metallic** and choose each map's direction or grayscale value. All switches start off. Paint on **Base Color** in 2D or 3D to apply the same stroke to the active layer of every enabled map. Switching to a material map lets you edit it separately.
+
+The maps share Base Color UVs. Empty channels adopt the Base Color resolution on the first stroke. Existing artwork keeps its own resolution. Show and unlock all participating layers before painting. Undo, redo and cancellation apply to the whole stroke.
+
 ## Focus
 
 Hover over a face or mapped texture pixel and press **F**, or use the **Focus** button. If there is no current target, click a face in either view. **Face** targets a single polygon, **Mesh** follows connected faces sharing edges, and **Object** targets the entire imported mesh object. Use **Pick again** to retarget or press **F** again to release focus.
+
+The 3D camera centers on the focused geometry and orbits around it. Releasing focus keeps the current camera and orbit center. Use **Frame model** to return to the full model. 3D and texture zoom use a constant scale factor per wheel step with no application zoom limits.
 
 **Others** controls visibility outside focus from 0% to 100% and starts at 50%. The dashed texture outline shows the pixels that can be painted. A marquee or wand selection further limits painting. Overlapping UVs still share texture pixels. The visibility effect and outline are preview-only.
 

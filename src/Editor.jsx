@@ -33,7 +33,7 @@ import {
   DialogDescription,
   Tip,
 } from './components/ui/dialog'
-import { capture, swapSnapshot } from './session'
+import { capture, swapSnapshot, swapPaint } from './session'
 import { useAutosave } from './useAutosave'
 import Hierarchy from './Hierarchy'
 import Inspector from './Inspector'
@@ -43,7 +43,8 @@ import { brushVariation, findTip } from './brushes'
 import { createBrushPreview } from './brushPreview'
 import { prepareDiffuse, prepareUpgrade } from './diffuse'
 import { materialDefaults, shadeLayer } from './bake'
-import { Stroke, swap, names, rectangle, hex, gray } from './paint'
+import { startStroke, strokeEntry, updateStroke } from './materialBrush'
+import { names, rectangle, hex, gray } from './paint'
 import { editLayer, neutralColor, resetMap, refreshPadding } from './layers'
 import { faceAt, focusRegion } from './focus'
 import { LayersPanel, UVPanel, PatchSize, FocusPanel } from './Panels'
@@ -218,6 +219,13 @@ export default function Editor({ logo, keys, project, close, help }) {
       }))
     else configure((s) => ({ ...s, [tool]: { ...s[tool], ...data } }))
   }
+  function updateMaterialBrush(changes) {
+    if (changes.enabled && index !== 0) channel(0)
+    configure(s => ({ ...s, materialBrush: { ...s.materialBrush, ...changes } }))
+  }
+  function setMaterialColor(i, color) {
+    choose(s => s.map((pair, j) => j === i ? [color, pair[1]] : pair))
+  }
   function setColor(c, end = false) {
     if (editingFill && !end) return changeMaterial({ baseColor: c })
     choose((s) =>
@@ -264,10 +272,6 @@ export default function Editor({ logo, keys, project, close, help }) {
     notify(s)
     timer.current = setTimeout(() => notify(''), 2700)
   }
-  function repaint(m, part) {
-    m.update(part)
-    redraw((n) => n + 1)
-  }
   const [face, focus] = useState(project.faces[ui.face] ?? null),
     [setting, setSetting] = useState(ui.setting ?? false),
     [auto, autoSet] = useState(ui.auto ?? false),
@@ -297,6 +301,10 @@ export default function Editor({ logo, keys, project, close, help }) {
     () => focusRegion(project, map, target, scope),
     [project, map, map.w, map.h, target, scope, project.uvRevision],
   )
+  // Focus may be released or changed with the 3D view unmounted.
+  React.useLayoutEffect(() => {
+    if (project.nav && project.nav.framed !== region?.key) delete project.nav.framed
+  }, [project, region?.key])
   cfg.focusMask = region?.mask
   const stamp = React.useMemo(createBrushPreview, [])
   const [stampSeed, setStampSeed] = useState(() => Math.floor(Math.random() * 2147483647))
@@ -573,10 +581,17 @@ export default function Editor({ logo, keys, project, close, help }) {
     select(null)
   }
   function commit(action) {
-    const p = action.patch()
+    const p = strokeEntry(action)
     if (!p) return
-    push({ ...p, layer: map.active })
-    repaint(map)
+    push(p)
+    updateStroke(action, true)
+    redraw(n => n + 1)
+    if (action.channels) {
+      remember(s => s.map((list, i) => {
+        const channel = action.channels.find(c => c.map.index === i)
+        return channel ? [channel.color, ...list.filter(c => c !== channel.color)].slice(0, 8) : list
+      }))
+    }
     if (action.cfg.tool !== 'Eraser') {
       record(cfg.color)
       if (action.cfg.tool === 'Gradient' || cfg.gradientBrush) record(cfg.end)
@@ -650,9 +665,7 @@ export default function Editor({ logo, keys, project, close, help }) {
         setSetting(false)
       }
     } else {
-      p.map.active = p.layer
-      swap(p)
-      repaint(p.map)
+      swapPaint(project, p)
     }
     hist.current[redo ? 'undo' : 'redo'].push(p)
     if (p.type !== 'hierarchy' && !(uv && p.type === 'reset')) {
@@ -692,8 +705,9 @@ export default function Editor({ logo, keys, project, close, help }) {
     }
     if (abort) {
       if (g.stroke) {
-        map.data.set(g.stroke.before)
-        repaint(map)
+        const entry = strokeEntry(g.stroke)
+        if (entry) swapPaint(project, entry)
+        redraw(n => n + 1)
       } else select(cfg.selection)
       return
     }
@@ -807,13 +821,20 @@ export default function Editor({ logo, keys, project, close, help }) {
         scrollLayers()
         return
       }
-      e.target.setPointerCapture(e.pointerId)
       if (is3D && project.creator && !region) cfg.clip = box(p.face.points)
       if (textured) {
         cfg.seed = stampSeed
         setStampSeed(Math.floor(Math.random() * 2147483647))
       }
-      const stroke = tool === 'Marquee' ? null : new Stroke(map, cfg)
+      let stroke
+      try {
+        if (tool !== 'Marquee')
+          stroke = startStroke(project, map, cfg, configs.materialBrush, colors)
+      } catch (error) {
+        flash(error.message)
+        return
+      }
+      e.target.setPointerCapture(e.pointerId)
       gesture.current = {
         tool,
         stroke,
@@ -831,7 +852,8 @@ export default function Editor({ logo, keys, project, close, help }) {
         finish()
       } else {
         stroke.dab(p)
-        repaint(map, stroke)
+        updateStroke(stroke)
+        redraw(n => n + 1)
       }
     }
     function move(e) {
@@ -925,7 +947,10 @@ export default function Editor({ logo, keys, project, close, help }) {
       }
       g.px = e.clientX
       g.py = e.clientY
-      if (g.stroke.dirty) repaint(map, g.stroke)
+      if (g.stroke.dirty) {
+        updateStroke(g.stroke)
+        redraw(n => n + 1)
+      }
     }
     return {
       onPointerDown: down,
@@ -1258,6 +1283,11 @@ export default function Editor({ logo, keys, project, close, help }) {
             ) : (
               <>
                 <Inspector
+                  materialBrush={configs.materialBrush}
+                  updateMaterialBrush={updateMaterialBrush}
+                  channelColors={colors}
+                  setMaterialColor={setMaterialColor}
+                  toBaseColor={() => channel(0)}
                   material={material}
                   changeMaterial={changeMaterial}
                   editingFill={!!editingFill}

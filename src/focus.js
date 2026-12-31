@@ -101,7 +101,9 @@ export function focusRegion(project, map, face, scope) {
           wrap(Math.floor(b.x + b.w / 2), w)
       ] = 1
   }
-  return { selected, mask, w, h }
+  // A channel or UV edit rebuilds the mask without changing the orbit target.
+  const key = [scope, selected.values().next().value.id, selected.size].join('/')
+  return { selected, mask, w, h, key }
 }
 
 export function boundary({ mask, w, h }) {
