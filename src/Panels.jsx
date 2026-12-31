@@ -474,7 +474,7 @@ export function UVPanel({
             <Tip label={
               <span className="grid max-w-64 gap-2 leading-relaxed">
                 <span><strong>Padding</strong> adds space on each side of new and optimized UVs. The 2D texture, 3D model and PNG exports use the same extended edge colors to reduce mipmap bleed. Set transparency to 100% to see the copied pixels without tint.</span>
-                <span><strong>Optimize layout</strong> rearranges UVs at the current atlas size.</span>
+                <span><strong>Optimize layout</strong> rearranges UVs at the current size. Both buttons use the selected atlas mode. Multi-Atlas tries half and quarter dimensions, two halves, then one full atlas before growing. Meshes stay intact.</span>
                 <span><strong>Optimize size</strong> links regions that match across all maps and layers, then packs them into a power-of-two square starting at 8 × 8.</span>
               </span>
             }>
@@ -515,6 +515,17 @@ export function UVPanel({
             ))}
           </div>
         )}
+        {project.pages && <p className="mb-2">{project.pages.map(p => p.name+' '+p.w+' x '+p.h).join(' / ')}</p>}
+        {project.fullAtlas && !project.pages && <p className="mb-2 text-primary">UVs cross atlas boundaries. Repack to restore separate textures.</p>}
+        <div className="choice atlas-mode mb-2" role="group" aria-label="Atlas mode">
+          {['Single Atlas', 'Multi-Atlas'].map((label, i) => (
+            <button key={label} type="button" aria-pressed={!!patch.multiAtlas === !!i}
+              onClick={() => setPatch({ ...patch, multiAtlas: !!i })}>
+              {label}
+              {i === 1 && <small>Up to 2</small>}
+            </button>
+          ))}
+        </div>
         <Button
           className="w-full"
           variant="outline"

@@ -488,6 +488,16 @@ test('brush dial, advanced settings, Alt sampling and references work without un
     project.baseY = -1
     arm.position.set(2, 1, 0)
     project.model.updateMatrixWorld(true)
+    await clickTree('.mode button:nth-child(4)')
+    const mode = el('.atlas-mode')
+    assert.equal(mode.children[0].getAttribute('aria-pressed'), 'true')
+    assert.equal(mode.nextElementSibling.textContent.trim(), 'Optimize layout')
+    assert.equal(mode.nextElementSibling.nextElementSibling.textContent.trim(), 'Optimize size')
+    await clickTree('.atlas-mode button:last-child')
+    assert.equal(mode.children[1].getAttribute('aria-pressed'), 'true')
+    await clickTree('.atlas-mode button:first-child')
+    await clickTree('.mode button:nth-child(3)')
+
     await clickTree('.mode button:first-child')
     await clickTree('.tree-switch button:last-child')
     await click('Focus Arm')

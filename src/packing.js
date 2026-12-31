@@ -243,7 +243,152 @@ function uniqueIslands(groups, maps, width) {
   return unique
 }
 
-export function planAtlas(project, shrink = false, padding = 0) {
+// A shared UV region ties its meshes together, including aliases created by
+// Optimize Size. Keep each connected set on a single material.
+function meshBundles(groups) {
+  const owner = new Map()
+  const parent = groups.map((_, i) => i)
+  function root(i) {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]]
+      i = parent[i]
+    }
+    return i
+  }
+  groups.forEach((g, i) => {
+    for (const island of [g, ...(g.aliases ?? [])])
+      for (const f of island.faces) {
+        if (owner.has(f.mesh)) parent[root(i)] = root(owner.get(f.mesh))
+        else owner.set(f.mesh, i)
+      }
+  })
+  const bundles = new Map()
+  groups.forEach((g, i) => {
+    const id = root(i)
+    if (!bundles.has(id)) bundles.set(id, { groups: [], area: 0, span: 0 })
+    const b = bundles.get(id)
+    b.groups.push(g)
+    b.area += g.area
+    b.span = Math.max(b.span, g.w, g.h)
+  })
+  return [...bundles.values()].sort(
+    (a, b) => b.area - a.area || b.span - a.span,
+  )
+}
+
+function splitLayout(bundles, full, padding, used) {
+  const a = full.w / 2,
+    b = full.h / 2
+  const second = atlasPages(full)[1]
+  const primary = a * b,
+    secondary = second.w * second.h
+  if (
+    used > primary + secondary ||
+    bundles.some(
+      (s) =>
+        s.area > primary ||
+        s.groups.some((g) => g.w + 2 * padding > a || g.h + 2 * padding > b),
+    )
+  )
+    return
+  const eligible = bundles.filter(
+    (s) =>
+      s.area <= secondary &&
+      s.groups.every(
+        (g) => g.w + 2 * padding <= second.w && g.h + 2 * padding <= second.h,
+      ),
+  )
+  if (!eligible.length) return
+  // Favor small meshes on the secondary page. Retry different partitions
+  // when bounding shapes or reserved margins defeat the area estimate.
+  let attempts = 0
+  function tryPack(chosen, area) {
+    if (
+      !area ||
+      area > secondary ||
+      used - area > primary ||
+      chosen.size === bundles.length
+    )
+      return
+    attempts++
+    const small = [],
+      large = []
+    for (const bundle of bundles) {
+      const target = chosen.has(bundle) ? small : large
+      for (const g of bundle.groups) target.push(g)
+    }
+    const right = layout(small, second.w, second.h, padding)
+    if (!right) return
+    const left = layout(large, a, b, padding)
+    if (!left) return
+    return {
+      width: a + second.w,
+      height: b,
+      full,
+      moves: left.concat(
+        right.map(({ from, to }) => ({ from, to: { x: to.x + a, y: to.y } })),
+      ),
+    }
+  }
+  const wanted = Math.max(used / (full.equal ? 2 : 5), used - primary)
+  const ascending = eligible.slice().reverse()
+  for (const order of [ascending, eligible]) {
+    const chosen = new Set()
+    let area = 0
+    for (const s of order) {
+      if (s === bundles[0] || area + s.area > secondary) continue
+      if (
+        area &&
+        used - area <= primary &&
+        area + s.area - wanted > wanted - area
+      )
+        break
+      chosen.add(s)
+      area += s.area
+      if (area >= wanted) break
+    }
+    const fit = tryPack(chosen, area)
+    if (fit) return fit
+  }
+  // Bound the fallback search for complex scenes.
+  const chosen = new Set()
+  let work = 0
+  function search(start, area) {
+    if (++work > 4000 || attempts >= 64 || chosen.size > 48) return
+    const fit = tryPack(chosen, area)
+    if (fit) return fit
+    for (
+      let i = start;
+      i < ascending.length && work <= 4000 && attempts < 64;
+      i++
+    ) {
+      const s = ascending[i]
+      if (area + s.area > secondary) break
+      chosen.add(s)
+      const result = search(i + 1, area + s.area)
+      if (result) return result
+      chosen.delete(s)
+    }
+  }
+  return search(0, 0)
+}
+
+export function atlasPages(full) {
+  if (!full) return null
+  const w = full.w / 2,
+    h = full.h / 2
+  return [
+    { x: 0, w, h, name: 'Primary' },
+    {
+      x: w,
+      w: full.equal ? w : w / 2,
+      h: full.equal ? h : h / 2,
+      name: 'Secondary',
+    },
+  ]
+}
+
+export function planAtlas(project, shrink = false, padding = 0, multi = false) {
   const { w, h } = project.maps[0]
   if (project.maps.some((m) => m.w !== w || m.h !== h))
     throw Error('Packing requires maps with matching dimensions.')
@@ -256,8 +401,48 @@ export function planAtlas(project, shrink = false, padding = 0) {
   let target = 8
   while (target * target < used) target *= 2
   groups.sort((a, b) => b.h - a.h || b.w - a.w || a.y - b.y || a.x - b.x)
-  let width = shrink ? target : w,
-    height = shrink ? target : h
+  const full = project.fullAtlas ?? { w, h }
+  if (multi) {
+    const bundles = meshBundles(groups)
+    const power = (n) => Math.max(8, 2 ** Math.ceil(Math.log2(n)))
+    let width = shrink ? target : power(full.w),
+      height = shrink ? target : power(full.h)
+    // At each size try a small secondary, equal halves, then a single
+    // full page. Increasing the size replaces the pair, never adds a third.
+    while (width <= 4096 && height <= 4096) {
+      if (bundles.length > 1) {
+        for (const equal of [false, true]) {
+          const result = splitLayout(
+            bundles,
+            { w: width, h: height, equal },
+            padding,
+            used,
+          )
+          if (result) return { ...result, used, duplicates, target }
+        }
+      }
+      if (used <= width * height) {
+        const moves = layout(groups, width, height, padding)
+        if (moves)
+          return {
+            used,
+            duplicates,
+            target,
+            width,
+            height,
+            moves,
+            fallback: true,
+          }
+      }
+      width *= 2
+      height *= 2
+    }
+    throw Error(
+      'Whole meshes do not fit within the atlas limit. Reduce padding or free up space.',
+    )
+  }
+  let width = shrink ? target : full.w,
+    height = shrink ? target : full.h
   while (width <= 4096 && height <= 4096) {
     const moves = layout(groups, width, height, padding)
     if (moves) return { used, duplicates, target, width, height, moves }
@@ -298,8 +483,15 @@ export function paddingSources(project, map, padding) {
       sources.fill(-1, off, off + r.w)
       for (let j = 0; j < r.w; j++) queue[end++] = off + j
     }
+  const seam = project.pages?.[1]
   function extend(i, j) {
     if (sources[j] !== 0) return
+    if (
+      seam &&
+      (i % w < seam.x !== j % w < seam.x ||
+        (j % w >= seam.x && j >= seam.h * w))
+    )
+      return
     sources[j] = sources[i] < 0 ? i + 1 : sources[i]
     queue[end++] = j
   }

@@ -8,6 +8,7 @@ export function capture(project, map, type) {
   const single = type === 'layer' || type === 'reset'
   const maps = type === 'atlas' ? project.maps : single ? [map] : []
   return {
+    ...(type === 'atlas' && { fullAtlas: project.fullAtlas ?? null }),
     ...(type === 'hierarchy' && { hierarchy: project.hierarchy ?? {} }),
     stacks: maps.map(({ index, layers, w, h, active }) => ({
       index,
@@ -22,6 +23,7 @@ export function capture(project, map, type) {
 export function applySnapshot(project, before) {
   for (const { index, ...stack } of before.stacks)
     Object.assign(project.maps[index], stack)
+  if (before.fullAtlas !== undefined) project.fullAtlas = before.fullAtlas
   if (before.hierarchy) applyHierarchy(project, before.hierarchy)
   if (before.points) {
     if (before.points.length !== project.faces.length)
@@ -63,8 +65,9 @@ export function encodeSession(project, history, ui) {
     }
     return refs.get(a)
   }
-  function snapshot({ stacks, points, hierarchy }) {
+  function snapshot({ stacks, points, hierarchy, fullAtlas }) {
     return {
+      fullAtlas,
       hierarchy,
       stacks: stacks.map((s) => ({
         ...s,
@@ -138,8 +141,9 @@ export async function decodeSession(bytes, openProject) {
     if (!ids.has(key)) ids.set(key, layer('', new Uint8ClampedArray(0)).id)
     return ids.get(key)
   }
-  function snapshot({ stacks, points, hierarchy }) {
+  function snapshot({ stacks, points, hierarchy, fullAtlas }) {
     return {
+      fullAtlas,
       hierarchy,
       stacks: stacks.map((s) => ({
         ...s,

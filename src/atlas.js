@@ -1,6 +1,6 @@
 import { BufferAttribute, Vector3 } from 'three'
 import { joinCoplanar, planarProjection } from './topology.js'
-import { planAtlas } from './packing.js'
+import { planAtlas, atlasPages } from './packing.js'
 import { solid } from './layers.js'
 
 export function setupFaces(project, topology = false) {
@@ -64,21 +64,41 @@ export function setFocusGroups(project, selected) {
     })
   }
 }
+// The paint canvas shows both pages side by side. The mesh itself uses
+// page-local UVs so its coordinates can be exported without resampling.
+function assignPages(project, w, h) {
+  const pages = atlasPages(project.fullAtlas)
+  if (!pages || pages[0].w + pages[1].w !== w || pages[0].h !== h) return null
+  const assigned = new Map()
+  for (const f of project.faces) {
+    if (!f.points) continue
+    const index = pages.findIndex(p => f.points.every(([x,y]) =>
+      x >= p.x && x <= p.x + p.w && y >= 0 && y <= p.h))
+    if (index < 0 || (assigned.has(f.mesh) && assigned.get(f.mesh) !== index)) return null
+    assigned.set(f.mesh, index)
+  }
+  for (const mesh of project.meshes) mesh.atlasIndex = assigned.get(mesh) ?? 0
+  return pages
+}
+
 export function syncUV(project) {
   project.uvRevision = (project.uvRevision || 0) + 1
   setFocusGroups(project, null)
   const { w, h } = project.maps[0]
+  project.pages = assignPages(project, w, h)
   for (const m of project.meshes) {
+    if (!project.pages) m.atlasIndex = 0
     m.geometry.attributes.uv.needsUpdate = true
   }
   let count = 0
   for (const f of project.faces) {
     const g = f.mesh.geometry,
-      uv = g.attributes.uv
+      uv = g.attributes.uv,
+      page = project.pages?.[f.mesh.atlasIndex]
     if (f.points) count++
     f.corners.forEach((k, j) => {
       const p = f.points?.[k]
-      uv.setXY(f.slots?.[j] ?? f.start + j, p ? p[0] / w : 0, p ? 1 - p[1] / h : 0)
+      uv.setXY(f.slots?.[j] ?? f.start + j, p ? (p[0] - (page?.x ?? 0)) / (page?.w ?? w) : 0, p ? 1 - p[1] / (page?.h ?? h) : 0)
     })
   }
   project.assigned = count
@@ -284,15 +304,17 @@ export function optimize(p, shrink = false) {
   return applyLayout(p, planAtlas(p, shrink))
 }
 
-export function applyLayout(p, { width, height, moves }) {
+export function applyLayout(p, { width, height, moves, full = null }) {
   const { w, h } = p.maps[0]
   if (
+    !!full === !!p.fullAtlas &&
     width === w &&
     height === h &&
     moves.every(({ from, to }) => !from.aliases && from.x === to.x && from.y === to.y)
   )
     return false
   rebuild(p, width, height, moves)
+  p.fullAtlas = full
   for (const { from, to } of moves)
     for (const island of [from, ...(from.aliases ?? [])])
       for (const f of island.faces)

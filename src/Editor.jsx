@@ -58,10 +58,10 @@ import {
   bounds,
   applyLayout,
 } from './atlas'
-import { planAtlas } from './packing'
+import { planAtlas, atlasPages } from './packing'
 import { wand, soften } from './selection'
 import { clamp, rgb, normalize } from './paint'
-import { usedMaps } from './output.js'
+import { exportList } from './output.js'
 import { exportMaps, exportMesh, saveProject } from './project'
 const tools = [
   ['Brush', Brush, 'B'],
@@ -285,6 +285,7 @@ export default function Editor({ logo, keys, project, close, help }) {
       h: 4,
       tint: '#fb91ae',
       transparency: 55,
+      multiAtlas: !!project.fullAtlas,
       ...ui.patch,
       padding: clamp(ui.patch?.padding ?? project.padding ?? 1, 0, 16),
     })
@@ -540,7 +541,7 @@ export default function Editor({ logo, keys, project, close, help }) {
     if (gesture.current) return
     try {
       const shrink = command === 'shrink'
-      show({ layout: planAtlas(project, shrink, patch.padding), shrink })
+      show({ layout: planAtlas(project, shrink, patch.padding, patch.multiAtlas), shrink })
     } catch (error) {
       flash(error.message)
     }
@@ -966,6 +967,8 @@ export default function Editor({ logo, keys, project, close, help }) {
     }
   }
   async function save(which) {
+    if (project.fullAtlas && !project.pages && which !== 'project')
+      return flash('UVs cross atlas boundaries. Optimize the layout before export.')
     wait(true)
     try {
       let message
@@ -1115,7 +1118,7 @@ export default function Editor({ logo, keys, project, close, help }) {
             : null,
   }
   const downloads = React.useMemo(
-    () => dialog === 'export' ? usedMaps(project) : [],
+    () => dialog === 'export' ? exportList(project) : [],
     [dialog, project, version],
   )
   return (
@@ -1483,7 +1486,7 @@ export default function Editor({ logo, keys, project, close, help }) {
                 <dd className="text-right">{layout.used.toLocaleString()}</dd>
                 <dt className="text-muted">Padding per side</dt>
                 <dd className="text-right">{patch.padding} px</dd>
-                <dt className="text-muted">Current size</dt>
+                <dt className="text-muted">{project.pages ? 'Editing canvas' : 'Current size'}</dt>
                 <dd className="text-right">{map.w} × {map.h}</dd>
                 {dialog.shrink && (
                   <>
@@ -1491,17 +1494,26 @@ export default function Editor({ logo, keys, project, close, help }) {
                     <dd className="text-right">{layout.target} × {layout.target}</dd>
                   </>
                 )}
+                {layout.full ? <>
+                  <dt>Primary atlas</dt>
+                  <dd className="text-right text-primary">{layout.full.w/2} &times; {layout.full.h/2}</dd>
+                  <dt>Secondary atlas</dt>
+                  <dd className="text-right text-primary">{atlasPages(layout.full)[1].w} &times; {atlasPages(layout.full)[1].h}</dd>
+                </> : <>
                 <dt>Packed size</dt>
                 <dd className="text-right text-primary">{layout.width} × {layout.height}</dd>
+                </>}
               </dl>
               <DialogDescription>
-                {dialog.shrink && layout.width > layout.target &&
+                {dialog.shrink && (layout.full?.w ?? layout.width) > layout.target &&
                   'The smaller square has enough pixels, but the UV shapes and padding did not fit at their original scale. '}
                 {layout.duplicates > 0 && (
                   <strong className="block mb-2">
                     Duplicate regions to merge: {layout.duplicates}. Painting one linked UV will update all its copies.
                   </strong>
                 )}
+                {layout.fallback && 'The split options could not fit separate whole meshes. One full atlas will be used. '}
+                {layout.full && 'Each mesh stays on one atlas. Both atlases appear side by side for painting and export separately. '}
                 Shared texels count once. Every layer moves with its UVs.
                 Unused pixels may be discarded. You can undo this change.
               </DialogDescription>
@@ -1513,7 +1525,8 @@ export default function Editor({ logo, keys, project, close, help }) {
                   onClick={() => {
                     show('')
                     const ok = edit(() => applyLayout(project, layout), 'atlas')
-                    if (ok) flash('Packed atlas · ' + map.w + ' × ' + map.h)
+                    if (ok && layout.full) flash('Packed primary and secondary atlases')
+                    else if (ok) flash('Packed atlas · ' + map.w + ' × ' + map.h)
                     else if (ok === false) flash('Already packed · ' + map.w + ' × ' + map.h)
                   }}
                 >
@@ -1579,6 +1592,7 @@ export default function Editor({ logo, keys, project, close, help }) {
           ) : (
             <>
               <DialogTitle>Save and export</DialogTitle>
+              {project.fullAtlas && !project.pages && <p className="text-primary">Repack UVs before exporting the two atlases.</p>}
               <DialogDescription>
                 Editable projects keep every layer. PNG, ZIP and GLB exports
                 skip transparent maps and maps filled with their default color.
@@ -1601,15 +1615,15 @@ export default function Editor({ logo, keys, project, close, help }) {
                 <span className="grow" />
                 <Download />
               </button>
-              {downloads.map(({ index: i, w, h }) => (
+              {downloads.map(({ index: i, w, h, code, page }) => (
                 <button
                   className="exportrow"
                   disabled={busy}
-                  key={i}
-                  onClick={() => save(i)}
+                  key={code ?? i}
+                  onClick={() => save(code ?? i)}
                 >
                   <i className={'orb orb' + i} />
-                  {names[i]}
+                  {page && page.name + ' '}{names[i]}
                   <span className="grow" />
                   <span className="muted">
                     {w} × {h}

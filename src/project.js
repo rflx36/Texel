@@ -198,6 +198,14 @@ export async function exportMesh(p, format = 'obj') {
     return
   }
   const copy = p.model.children[0].clone()
+  if (p.pages) {
+    const indices = []
+    p.model.children[0].traverse(o => { if (o.isMesh) indices.push(o.atlasIndex) })
+    let i = 0
+    copy.traverse(o => {
+      if (o.isMesh) o.material = { name: p.pages[indices[i++]].name }
+    })
+  }
   copy.updateMatrixWorld(true)
   copy.traverse((o) => {
     if (o.isLine) o.visible = false
@@ -227,6 +235,7 @@ export function saveProject(p, { padding = 1 } = {}) {
       topology: p.topology,
       padding,
       maps,
+      fullAtlas: p.fullAtlas,
       hierarchy: p.hierarchy,
       points: p.faces.map((f) => f.points),
     }),
@@ -307,6 +316,9 @@ export async function readProject(file) {
       fail()
     f.points = pts
   })
+  if (meta.fullAtlas && ![meta.fullAtlas.w, meta.fullAtlas.h].every(n =>
+    valid(n) && n >= 8 && !(n & (n-1)))) fail()
+  p.fullAtlas = meta.fullAtlas ?? null
   if (meta.hierarchy) applyHierarchy(p, meta.hierarchy)
   syncUV(p)
   return p

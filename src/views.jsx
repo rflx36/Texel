@@ -239,10 +239,13 @@ export function View3D({ project, preview = false, paint, tool, change }) {
         .intersectObjects(project.meshes, false)
         .find((h) => !h.object.texelLocked && (!targets || targets.has(h.object.faceLookup[h.faceIndex])))
       if (!hit?.uv) return
+      const page = project.pages?.[hit.object.atlasIndex]
       const f = (n) => (n >= 0 && n <= 1 ? n : n - Math.floor(n))
+      const u = f(hit.uv.x), v = f(1 - hit.uv.y)
+      const pixel = (t, size) => Math.min(size - 1, Math.floor(t * size))
       return {
-        x: Math.min(m.w - 1, Math.floor(f(hit.uv.x) * m.w)),
-        y: Math.min(m.h - 1, Math.floor((1 - f(hit.uv.y)) * m.h)),
+        x: page ? page.x + pixel(u, page.w) : pixel(u, m.w),
+        y: pixel(v, page?.h ?? m.h),
         id: hit.object.id,
         face: hit.object.faceLookup[hit.faceIndex],
       }
@@ -265,6 +268,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     return () => {
       observer.disconnect()
       cancelAnimationFrame(frame)
+      api.current?.disposePages?.()
       controls.dispose()
       project.meshes.forEach(
         (m) => (m.material = [project.material, project.clay]),
@@ -291,6 +295,37 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     setFocusGroups(project, region.selected)
     return () => setFocusGroups(project, null)
   }, [project, paint?.region])
+  // Keep local UVs on each mesh. Shared texture sources let strokes and
+  // hover previews update both material views without copying whole images.
+  useLayoutEffect(() => {
+    const v = api.current
+    if (!v) return
+    v.disposePages?.()
+    v.pageSets = null
+    v.disposePages = null
+    if (!project.pages) return
+    const resources = []
+    v.pageSets = project.pages.map(page => {
+      const source = flat ? v.plain : project.material
+      const material = source.clone()
+      material.name = page.name
+      if (flat) material.map = v.raw[paint?.map.index ?? 0]
+      for (const key of ['map','normalMap','roughnessMap','metalnessMap']) {
+        if (!material[key]) continue
+        const t = material[key] = material[key].clone()
+        t.repeat.set(page.w / project.maps[0].w, page.h / project.maps[0].h)
+        t.offset.set(page.x / project.maps[0].w, 1 - t.repeat.y)
+        resources.push(t)
+      }
+      const ghost = material.clone()
+      ghost.transparent = true
+      ghost.forceSinglePass = true
+      ghost.alphaTest = 0
+      resources.push(material, ghost)
+      return {material, ghost}
+    })
+    v.disposePages = () => resources.forEach(r => r.dispose())
+  }, [project, project.pages, flat, paint?.map])
   useLayoutEffect(() => {
     const v = api.current
     if (!paint?.stamp || !v) return
@@ -301,6 +336,9 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       if (!image && texture.image === source) return
       texture.image = source
       texture.needsUpdate = true
+      for (const {material} of v.pageSets ?? [])
+        for (const key of ['map','normalMap','roughnessMap','metalnessMap'])
+          if (material[key]?.source === texture.source) material[key].needsUpdate = true
       v.render()
     }
     const unsubscribe = paint.stamp.subscribe(draw)
@@ -336,11 +374,18 @@ export function View3D({ project, preview = false, paint, tool, change }) {
       m.opacity = (paint?.visibility ?? 50) / 100
       m.visible = m.opacity > 0
     }
+    for (const {material, ghost} of v.pageSets ?? []) {
+      ghost.opacity = litGhost.opacity
+      ghost.visible = litGhost.visible
+      for (const key of ['map','normalMap','roughnessMap','metalnessMap'])
+        if (material[key]) material[key].needsUpdate = true
+    }
     project.meshes.forEach((o) => {
+      const set = v.pageSets?.[o.atlasIndex]
       o.material = [
-        flat ? v.plain : project.material,
+        set?.material ?? (flat ? v.plain : project.material),
         project.clay,
-        flat ? flatGhost : litGhost,
+        set?.ghost ?? (flat ? flatGhost : litGhost),
         clayGhost,
       ]
       o.castShadow = !flat && !dim
@@ -354,6 +399,7 @@ export function View3D({ project, preview = false, paint, tool, change }) {
     grid,
     flat,
     paint?.map,
+    project.pages,
     change,
     paint?.region,
     paint?.visibility,
@@ -677,6 +723,8 @@ export function TextureView({ project, paint, change, tool, patch }) {
     }
     let px = Math.floor(((x - b.left) * map.w) / b.width),
       py = Math.floor(((y - b.top) * map.h) / b.height)
+    const secondary = project.pages?.[1]
+    if (secondary && px >= secondary.x && py >= secondary.h) return
     if (px >= 0 && py >= 0 && px < map.w && py < map.h)
       return {
         x: px,
@@ -761,6 +809,13 @@ export function TextureView({ project, paint, change, tool, patch }) {
       >
         <div className="sheet" style={{ width, height, left, top }}>
           <canvas ref={canvas} width={map.w} height={map.h} />
+          {project.pages?.map(page => (
+            <div key={page.name} aria-label={page.name + ' atlas'}
+              className="pointer-events-none absolute top-0 border border-primary/70"
+              style={{left:page.x*scale, width:page.w*scale, height:page.h*scale}} />
+          ))}
+          {project.pages && !project.fullAtlas.equal && <div aria-hidden="true" className="absolute bottom-0 right-0 pointer-events-none bg-panel/90"
+            style={{width:project.pages[1].w*scale,height:project.pages[1].h*scale}} />}
           {paint.uv && map.paddingSources && patch.transparency < 100 && (
             <PaddingOverlay coverage={map.paddingSources} map={map} patch={patch} />
           )}
