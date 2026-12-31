@@ -255,8 +255,110 @@ function uniqueIslands(groups, maps, width) {
   return unique
 }
 
-// A shared UV region ties its meshes together, including aliases created by
-// Optimize Size. Keep each connected set on a single material.
+// Use verified pixel matches as keys, without joining meshes across pages.
+// A mesh referencing an already shared UV can reuse it or own a local copy.
+function meshInventory(groups, padding) {
+  const meshes = new Map()
+  const cost = (g) => g.area + 2 * padding * (g.w + g.h + 2 * padding)
+  for (const key of groups) {
+    for (const island of [key, ...(key.aliases ?? [])]) {
+      for (const face of island.faces) {
+        if (!meshes.has(face.mesh))
+          meshes.set(face.mesh, { keys: new Map(), weight: 0 })
+        const mesh = meshes.get(face.mesh)
+        if (!mesh.keys.has(key)) {
+          mesh.keys.set(key, new Map())
+          mesh.weight += cost(key)
+        }
+        const copies = mesh.keys.get(key)
+        if (!copies.has(island)) copies.set(island, [])
+        copies.get(island).push(face)
+      }
+    }
+  }
+  return {
+    meshes: [...meshes.values()].sort((a, b) => b.weight - a.weight),
+    cost,
+  }
+}
+
+function localSplit({ meshes, cost }, full, padding, used) {
+  const pages = atlasPages(full)
+  const capacity = pages.map((p) => p.w * p.h)
+  if (meshes.length < 2 || used > capacity[0] + capacity[1]) return
+  for (const bias of [1, 0.92, 1.08, 0.82, 1.18]) {
+    const bins = pages.map(() => ({ load: 0, groups: new Map() }))
+    for (const mesh of meshes) {
+      const scores = bins.map((bin, i) => {
+        let load = bin.load
+        for (const key of mesh.keys.keys()) {
+          if (
+            key.w + 2 * padding > pages[i].w ||
+            key.h + 2 * padding > pages[i].h
+          )
+            return Infinity
+          if (!bin.groups.has(key)) load += cost(key)
+        }
+        return (load / capacity[i]) * (i ? bias : 1)
+      })
+      if (!Number.isFinite(scores[0])) return
+      const useSecond =
+        bins[0].groups.size > 0 &&
+        (scores[1] < scores[0] ||
+          (scores[1] === scores[0] && !bins[1].groups.size))
+      const bin = bins[useSecond ? 1 : 0]
+      for (const [key, occurrences] of mesh.keys) {
+        if (!bin.groups.has(key)) {
+          bin.groups.set(key, new Map())
+          bin.load += cost(key)
+        }
+        const local = bin.groups.get(key)
+        for (const [island, faces] of occurrences) {
+          if (!local.has(island))
+            local.set(island, { ...island, faces: [], aliases: [] })
+          for (const f of faces) local.get(island).faces.push(f)
+        }
+      }
+    }
+    if (!bins[1].groups.size) continue
+    const moves = []
+    let duplicates = 0,
+      pixels = 0
+    for (const i of [1, 0]) {
+      const page = pages[i]
+      const groups = []
+      for (const local of bins[i].groups.values()) {
+        const [first, ...aliases] = local.values()
+        first.aliases = aliases.length ? aliases : undefined
+        duplicates += aliases.length
+        pixels += first.area
+        groups.push(first)
+      }
+      const fit = layout(
+        groups.sort(byFootprint),
+        page.w,
+        page.h,
+        padding,
+        true,
+      )
+      if (!fit) break
+      for (const { from, to } of fit)
+        moves.push({ from, to: { x: page.x + to.x, y: to.y } })
+      if (i === 0)
+        return {
+          full,
+          width: pages[0].w + pages[1].w,
+          height: pages[0].h,
+          moves,
+          used: pixels,
+          duplicates,
+        }
+    }
+  }
+}
+
+// The linked partition is also useful when all references fit on one page.
+
 function meshBundles(groups) {
   const owner = new Map()
   const parent = groups.map((_, i) => i)
@@ -476,14 +578,25 @@ export function planAtlas(project, shrink = false, padding = 0, multi = false) {
   const full = project.fullAtlas ?? { w, h }
   if (multi) {
     const bundles = meshBundles(groups)
+    const inventory = shrink ? meshInventory(groups, padding) : null
     const power = (n) => Math.max(8, 2 ** Math.ceil(Math.log2(n)))
     let width = shrink ? target : power(full.w),
       height = shrink ? target : power(full.h)
     // At each size try a small secondary, equal halves, then a single
     // full page. Increasing the size replaces the pair, never adds a third.
     while (width <= 4096 && height <= 4096) {
-      if (bundles.length > 1) {
+      if (bundles.length > 1 || inventory) {
         for (const equal of [false, true]) {
+          if (inventory && inventory.meshes.length > bundles.length) {
+            const local = localSplit(
+              inventory,
+              { w: width, h: height, equal },
+              padding,
+              used,
+            )
+            if (local) return { ...local, target }
+          }
+          if (bundles.length < 2) continue
           const result = splitLayout(
             bundles,
             { w: width, h: height, equal },

@@ -282,3 +282,48 @@ test('large islands get both pages before 80 small details can force an upgrade'
     }
   }
 })
+
+test('Optimize size shares matching islands locally without joining independent meshes', () => {
+  const p = scene()
+  const small = p.faces[1]
+  const duplicate = {
+    ...small,
+    mesh: p.meshes[0],
+    points: small.points.map(([x, y]) => [x + 10, y]),
+  }
+  const samePage = {
+    ...small,
+    points: small.points.map(([x, y]) => [x + 20, y]),
+  }
+  p.faces[0].points = [
+    [0, 0],
+    [24, 0],
+    [0, 24],
+    [24, 24],
+  ]
+  const secondLarge = {
+    ...small,
+    points: [
+      [30, 30],
+      [54, 30],
+      [30, 54],
+      [54, 54],
+    ],
+  }
+  p.faces[0].points = p.faces[0].points.map(([x, y]) => [x, y + 30])
+  p.maps[0].data[4 * 64 * 30] = 77
+  p.faces.push(duplicate, samePage, secondLarge)
+  for (const x of [31, 41])
+    p.maps[0].data.set([30, 40, 50, 255], 4 * (22 * 64 + x))
+  const plan = planAtlas(p, true, 1, true)
+  assert.ok(plan.full)
+  assert.equal(plan.duplicates, 1)
+  assert.equal(plan.used, 2 * 24 * 24 + 16 + 16)
+  applyLayout(p, plan)
+  assert.deepEqual(small.points, samePage.points)
+  assert.notDeepEqual(small.points, duplicate.points)
+  for (const face of [small, duplicate]) {
+    const [x, y] = face.points[0]
+    assert.equal(p.maps[0].data[(y * p.maps[0].w + x) * 4], 30)
+  }
+})
